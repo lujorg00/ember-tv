@@ -417,6 +417,7 @@ final class PlayerModel: ObservableObject, MPVEvents {
 
     // MARK: the TV's picture mode follows the video (frame rate, HDR), when "Match Content" is on in the Apple TV's settings
 
+    #if os(tvOS)
     /// The TV's picture-mode switcher. Asked for carefully: if it isn't there, Ember just doesn't switch (it used to crash).
     private var displayManager: AVDisplayManager? {
         guard let win = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
@@ -460,6 +461,10 @@ final class PlayerModel: ObservableObject, MPVEvents {
     }
 
     private func resetDisplay() { displayManager?.preferredDisplayCriteria = nil }
+    #else
+    private func matchDisplay() {}        // iPhone: no TV to switch
+    private func resetDisplay() {}
+    #endif
     func watchCredits() { creditsWanted = true; upNext = false }
     func playNext() {
         guard !done else { return }
@@ -642,6 +647,7 @@ struct BareButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
+#if os(tvOS)
 struct PlayerScreen: View {
     @EnvironmentObject var store: Store
     let session: PlaySession
@@ -922,6 +928,8 @@ struct Timeline: View {
 // MARK: - subtitles, Netflix-style
 
 /// A subtitle line: Ember's typeface, white, a fine dark edge and a soft shadow, no box.
+#endif
+
 struct SubtitleText: View {
     let text: String
     var scale: Double

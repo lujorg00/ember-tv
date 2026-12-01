@@ -1,13 +1,6 @@
 import SwiftUI
 import AVFoundation
 
-enum Theme {
-    static let accent = Color(red: 0.941, green: 0.627, blue: 0.294)     // #F0A04B, Ember's orange
-    static let ink = Color(red: 0.10, green: 0.06, blue: 0.03)
-    static let bg = Color(red: 0.055, green: 0.043, blue: 0.035)         // #0E0B09
-    static let card = Color(red: 0.13, green: 0.10, blue: 0.08)
-    static let muted = Color(white: 0.72)
-}
 
 @main
 struct EmberApp: App {

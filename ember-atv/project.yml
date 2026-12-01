@@ -5,6 +5,7 @@ options:
   bundleIdPrefix: org.lucamedia
   deploymentTarget:
     tvOS: "17.0"
+    iOS: "17.0"
   createIntermediateGroups: true
 packages:
   MPVKit:
@@ -27,7 +28,7 @@ targets:
       path: Ember/Info.plist
       properties:
         CFBundleDisplayName: Ember
-        CFBundleShortVersionString: "0.6.48"
+        CFBundleShortVersionString: "0.6.49"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIAppFonts: [Selawik-Light.ttf, Selawik-Semilight.ttf, Selawik-Regular.ttf, Selawik-Semibold.ttf, Selawik-Bold.ttf, EmberSerif-Italic.ttf]
@@ -42,6 +43,67 @@ targets:
         PRODUCT_NAME: Ember
         ASSETCATALOG_COMPILER_APPICON_NAME: "App Icon & Top Shelf Image"
         TARGETED_DEVICE_FAMILY: "3"
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        ENABLE_USER_SCRIPT_SANDBOXING: "NO"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        DEAD_CODE_STRIPPING: "YES"
+
+  # Ember on the iPhone: the same brain (Store, API, the mpv player) with phone screens (EmberPhone/).
+  # Built unsigned like the Apple TV app; SideStore (or AltStore) signs and installs it, and re-signs it weekly.
+  EmberPhone:
+    type: application
+    platform: iOS
+    scheme: {}
+    sources:
+      - path: Ember
+        excludes:
+          - EmberApp.swift
+          - HomeView.swift
+          - BrowseView.swift
+          - DetailView.swift
+          - Extras.swift
+          - LoadingView.swift
+          - Notices.swift
+          - SearchView.swift
+          - SettingsView.swift
+          - Shuffle.swift
+          - YouTubeView.swift
+          - Background.swift
+          - Assets.xcassets
+          - Info.plist
+      - path: EmberPhone
+    dependencies:
+      - package: MPVKit
+        product: MPVKit-GPL
+      - sdk: AVFoundation.framework
+      - sdk: CoreMedia.framework
+    info:
+      path: EmberPhone/Info.plist
+      properties:
+        CFBundleDisplayName: Ember
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIAppFonts: [Selawik-Light.ttf, Selawik-Semilight.ttf, Selawik-Regular.ttf, Selawik-Semibold.ttf, Selawik-Bold.ttf, EmberSerif-Italic.ttf]
+        UIUserInterfaceStyle: Dark
+        UIRequiredDeviceCapabilities: [arm64]
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        CFBundleURLTypes:
+          - CFBundleURLName: org.lucamedia.ember.phone
+            CFBundleURLSchemes: [ember]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true          # lucapi is plain http on the home network
+        NSLocalNetworkUsageDescription: At home, Ember talks to lucapi, your home server, over the Wi-Fi.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.lucamedia.ember.phone
+        PRODUCT_NAME: Ember
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
         ENABLE_USER_SCRIPT_SANDBOXING: "NO"

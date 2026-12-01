@@ -6,12 +6,42 @@ import UIKit
 enum API {
     static let defaultFeed = "http://192.168.4.141:8090"
     static let cinemeta = "https://v3-cinemeta.strem.io"
+    #if os(tvOS)
     static let deviceName = "Apple TV"
+    #else
+    static let deviceName = "iPhone"
+    #endif
 
-    static var feed: String {
-        let s = (UserDefaults.standard.string(forKey: "feed") ?? "").trimmingCharacters(in: .whitespaces)
-        let f = s.isEmpty ? defaultFeed : s
+    private static func trimmed(_ key: String, _ fallback: String) -> String {
+        let s = (UserDefaults.standard.string(forKey: key) ?? "").trimmingCharacters(in: .whitespaces)
+        let f = s.isEmpty ? fallback : s
         return f.hasSuffix("/") ? String(f.dropLast()) : f
+    }
+    /// lucapi at home, on the Wi-Fi
+    static var homeFeed: String { trimmed("feed", defaultFeed) }
+    /// lucapi from anywhere, through the Cloudflare tunnel (needs the key): set on the iPhone by lucapi/phone-setup.sh
+    static var remoteFeed: String { trimmed("remoteFeed", "") }
+    static var remoteKey: String { UserDefaults.standard.string(forKey: "remoteKey") ?? "" }
+    /// away from home: everything goes through the tunnel
+    static var away = false
+
+    static var feed: String { away && !remoteFeed.isEmpty ? remoteFeed : homeFeed }
+
+    /// Home or away: lucapi on the Wi-Fi answers within a second and a half, else the tunnel's used.
+    static func checkWhere() async {
+        guard !remoteFeed.isEmpty else { away = false; return }
+        var r = URLRequest(url: URL(string: homeFeed + "/settings/shared")!)
+        r.timeoutInterval = 1.5
+        let home = (try? await session.data(for: r)).map { ($0.1 as? HTTPURLResponse)?.statusCode == 200 } ?? false
+        away = !home
+        Diag.log("network: \(away ? "away (through the tunnel)" : "at home")")
+    }
+
+    /// The key goes only to the tunnel address, never anywhere else.
+    private static func sign(_ r: inout URLRequest) {
+        if !remoteFeed.isEmpty, let u = r.url?.absoluteString, u.hasPrefix(remoteFeed), !remoteKey.isEmpty {
+            r.setValue(remoteKey, forHTTPHeaderField: "X-Ember-Key")
+        }
     }
 
     static let session: URLSession = {
@@ -29,6 +59,7 @@ enum API {
         guard let u = URL(string: url) else { throw URLError(.badURL) }
         var r = URLRequest(url: u)
         r.timeoutInterval = timeout
+        sign(&r)
         let (d, resp) = try await session.data(for: r)
         if let h = resp as? HTTPURLResponse, !(200..<300).contains(h.statusCode) { throw URLError(.badServerResponse) }
         return (try JSONSerialization.jsonObject(with: d)) as? JSON ?? [:]
@@ -46,6 +77,7 @@ enum API {
         r.timeoutInterval = timeout
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.httpBody = try JSONSerialization.data(withJSONObject: body)
+        sign(&r)
         let (d, resp) = try await session.data(for: r)
         if let h = resp as? HTTPURLResponse, !(200..<300).contains(h.statusCode) {
             let msg = ((try? JSONSerialization.jsonObject(with: d)) as? JSON)?.str("error") ?? "HTTP \(h.statusCode)"
