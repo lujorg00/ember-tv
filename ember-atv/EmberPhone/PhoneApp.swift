@@ -30,7 +30,7 @@ struct EmberPhoneApp: App {
 
 /// ember://setup?remote=https://…&key=…&home=http://…  (the code on the Pi). Saved on the phone only.
 enum PhoneSetup {
-    static func apply(_ url: URL, store: Store) {
+    @MainActor static func apply(_ url: URL, store: Store) {
         guard url.scheme == "ember", let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
         let q = Dictionary((c.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
         if let r = q["remote"], !r.isEmpty { UserDefaults.standard.set(r, forKey: "remoteFeed") }
@@ -443,9 +443,11 @@ struct PhoneSettings: View {
                 } footer: {
                     Text("At home Ember talks to lucapi on the Wi-Fi; anywhere else it goes through your tunnel.")
                 }
-                Section("Away from home") {
+                Section {
                     LabeledContent("Tunnel", value: remote.isEmpty ? "not set up" : remote)
                     LabeledContent("Key", value: API.remoteKey.isEmpty ? "not set" : "set")
+                } header: {
+                    Text("Away from home")
                 } footer: {
                     Text("To set it up, run  bash lucapi/phone-setup.sh  on the Pi and scan the code it shows with the iPhone's camera.")
                 }
