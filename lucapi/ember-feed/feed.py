@@ -1770,10 +1770,11 @@ def mark_watched(body):
 
 
 def _progress():
-    """Where you are in each title, newest first, keyed by IMDb id: the most recent unfinished position on any device."""
+    """Where you are in each title, newest first, keyed by IMDb id: the most recent unfinished position on any device.
+    Ember only: part-way points that came in from Trakt are left out (Ember still logs everything to Trakt)."""
     with _db_lock:
         rows = [_row(r) for r in db().execute(
-            "SELECT * FROM positions ORDER BY updated DESC").fetchall()]
+            "SELECT * FROM positions WHERE source='ember' ORDER BY updated DESC").fetchall()]
     gone = _dismissed()
     # the furthest episode of each show you've finished, on any device: a part-way episode before it is left behind
     # (you've moved on), so Continue watching shows the next episode instead of resuming an old one
@@ -1890,10 +1891,15 @@ def title_positions(imdb):
 
 def next_episode(imdb):
     """The next episode of a show you're watching (when you're not part-way through one): from what you finished in
-    Ember first, else Trakt."""
+    Ember (Trakt only for a show Ember has never seen)."""
     own = next((u for u in up_next() if u["imdb"] == imdb), None)
     if own:
         return {"season": own["season"], "episode": own["episode"], "episodeTitle": own["episodeTitle"]}
+    with _db_lock:
+        last = db().execute("SELECT season, episode FROM positions WHERE imdb=? AND source='ember' AND finished=1 "
+                            "AND season IS NOT NULL ORDER BY season DESC, episode DESC LIMIT 1", (imdb,)).fetchone()
+    if last:   # the episode after the furthest you've finished in Ember, however long ago
+        return _next_after(imdb, int(last[0]), int(last[1] or 0)) or {}
     def _n():
         p = _trakt(f"/shows/{imdb}/progress/watched?hidden=false&specials=false")
         # the episode after the last one you watched (Trakt's own "next" is the earliest gap, which can be a
@@ -4961,11 +4967,10 @@ class Handler(BaseHTTPRequestHandler):
                     j["metas"] = love_rerank(j.get("metas", []), m.group(1), new_only=not all_time)
                     body, ctype = json.dumps(j).encode(), "application/json"
                 elif m.group(1) == "series" and re.search(r"pick up|left off|continue", name, re.I):
-                    # shows you finished an episode of in Ember go first, whatever Trakt knows (the apps add 'Next · S E')
+                    # Ember only: the shows you finished an episode of in Ember (the apps add 'Next · S E'). The
+                    # addon's own list (from Trakt) is left out; Ember still logs everything you watch to Trakt.
                     j = json.loads(body)
-                    have = {x.get("id") for x in j.get("metas", [])}
-                    own = [{"id": u["imdb"], "type": "series", "name": ""} for u in up_next() if u["imdb"] not in have]
-                    j["metas"] = own + j.get("metas", [])
+                    j["metas"] = [{"id": u["imdb"], "type": "series", "name": ""} for u in up_next()]
                     # when you last watched each (any episode, any device), so the apps can put Continue watching
                     # in the order you watched things, mixing these with what you're part-way through
                     ids = [x.get("id") for x in j["metas"] if x.get("id")]
