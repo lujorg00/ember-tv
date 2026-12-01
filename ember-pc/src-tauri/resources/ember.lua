@@ -44,6 +44,44 @@ mp.add_forced_key_binding("BS", "ember-back-bs", function() mp.command("quit") e
 mp.observe_property("time-pos", "number", function(_, v) if v then pos = v end end)
 mp.observe_property("duration", "number", function(_, v) if v then dur = v end end)
 mp.register_event("file-loaded", function() started = true end)
+
+-- Subtitles: full English on by default (a track that isn't forced-only). Off, if you choose it, stays off for this
+-- title next time; choosing any subtitles again brings them back. Kept in mpv's folder (ember-subs-off.json).
+local subfile = mp.command_native({ "expand-path", "~~/ember-subs-off.json" })
+local subs_ready = false
+local function subs_read()
+    local f = io.open(subfile, "r")
+    if not f then return {} end
+    local t = utils.parse_json(f:read("*a") or "")
+    f:close()
+    return type(t) == "table" and t or {}
+end
+local function subs_write(t)
+    local f = io.open(subfile, "w")
+    if f then f:write(utils.format_json(t)); f:close() end
+end
+local function pick_english()
+    if subs_read()[o.imdb] then mp.set_property("sid", "no") else
+        local best
+        for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+            local title = (t.title or ""):lower()
+            local english = t.lang == "en" or t.lang == "eng" or title:find("english")
+            if t.type == "sub" and english and not t.forced and not title:find("forced") then
+                local sdh = title:find("sdh") or title:find("hearing")
+                if not best or (best.sdh and not sdh) then best = { id = t.id, sdh = sdh } end
+            end
+        end
+        if best then mp.set_property_number("sid", best.id) end
+    end
+    mp.add_timeout(1.5, function() subs_ready = true end)
+end
+mp.register_event("file-loaded", function() mp.add_timeout(0.3, pick_english) end)
+mp.observe_property("sid", "string", function(_, v)
+    if not subs_ready then return end
+    local t = subs_read()
+    if v == "no" or v == "false" or v == nil then t[o.imdb] = true else t[o.imdb] = nil end
+    subs_write(t)
+end)
 mp.observe_property("pause", "bool", function(_, p)
     if started and p ~= nil then post(p and "paused" or "playing") end
 end)

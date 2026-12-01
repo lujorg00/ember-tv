@@ -389,13 +389,16 @@ final class PlayerModel: ObservableObject, MPVEvents {
         if let a = saved["audio"], !a.isEmpty, let t = tracks.first(where: { $0.type == "audio" && $0.lang == a && !$0.selected }) {
             core.set("aid", String(t.id))
         }
-        if let sub = saved["sub"] {
-            if sub == "off" { core.set("sid", "no") }
-            else if let t = tracks.first(where: { $0.type == "sub" && $0.lang == sub && !$0.forced }) { core.set("sid", String(t.id)) }
+        // subtitles: full English by default (not the forced-only track); your choice for this title wins (Off stays off)
+        let sub = saved["sub"] ?? "eng"
+        if sub == "off" { core.set("sid", "no") }
+        else if let t = tracks.first(where: { $0.type == "sub" && $0.lang == sub && !$0.forced })
+                    ?? (["en", "eng"].contains(sub) ? tracks.first(where: { $0.type == "sub" && !$0.forced && ["en", "eng"].contains($0.lang) }) : nil) {
+            core.set("sid", String(t.id))
         }
         let english = tracks.contains { $0.type == "sub" && !$0.forced && ["en", "eng"].contains($0.lang) }
         if !english {
-            let wantNow = ["en", "eng"].contains(saved["sub"] ?? "")
+            let wantNow = ["en", "eng"].contains(sub)
             let type = s.meta.isSeries ? "series" : "movie"
             let id = s.season != nil ? "\(s.meta.id):\(s.season!):\(s.episode ?? 1)" : s.meta.id
             Task {

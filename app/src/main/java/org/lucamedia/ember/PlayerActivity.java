@@ -19,6 +19,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.MediaItem;
@@ -71,6 +74,8 @@ public class PlayerActivity extends Activity {
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Map<String, String> o = new HashMap<>();
     private boolean started = false, done = false, hasNext = false;
+    // subtitles: full English on by default (not the forced-only track); Off, if you choose it, sticks for that title
+    private boolean subsPicked = false, subsByUs = false;
     private long introUntil = 0;   // the title stays at the top for the first 13 s of a stream
     private long bufferingSince = 0;
 
@@ -242,10 +247,24 @@ public class PlayerActivity extends Activity {
 
             // Subtitles "None": the player only switches off subtitles that aren't in a preferred language,
             // and English is preferred, so English ones stayed on. Dropping the preference makes "None" mean none.
+            // A choice you make is remembered for the title: Off stays off next time, anything else brings them back.
             @Override
             public void onTrackSelectionParametersChanged(TrackSelectionParameters p) {
                 if (p.ignoredTextSelectionFlags != 0 && !p.preferredTextLanguages.isEmpty())
                     player.setTrackSelectionParameters(p.buildUpon().setPreferredTextLanguages().build());
+                if (subsByUs || !subsPicked) return;
+                boolean off = p.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) || p.ignoredTextSelectionFlags != 0;
+                subsOff(off);
+            }
+
+            @Override
+            public void onTracksChanged(Tracks tracks) {
+                if (subsPicked) return;
+                boolean any = false;
+                for (Tracks.Group g : tracks.getGroups()) if (g.getType() == C.TRACK_TYPE_TEXT) any = true;
+                if (!any && !started) return;   // the list isn't in yet
+                subsPicked = true;
+                pickSubs(tracks);
             }
 
             @Override
@@ -403,6 +422,51 @@ public class PlayerActivity extends Activity {
     }
 
     /** Where you are, to lucapi (the same report ember.lua sends from the PC). */
+    private android.content.SharedPreferences subsPrefs() {
+        return getSharedPreferences("ember_subs", MODE_PRIVATE);
+    }
+
+    private void subsOff(boolean off) {
+        String id = o.get("ember-imdb");
+        if (id == null || id.isEmpty()) return;
+        if (off) subsPrefs().edit().putBoolean(id, true).apply(); else subsPrefs().edit().remove(id).apply();
+    }
+
+    /** Full English subtitles (a track that isn't forced-only), unless you turned them off for this title before. */
+    private void pickSubs(Tracks tracks) {
+        String id = o.get("ember-imdb");
+        subsByUs = true;
+        try {
+            TrackSelectionParameters.Builder b = player.getTrackSelectionParameters().buildUpon();
+            if (id != null && subsPrefs().getBoolean(id, false)) {
+                player.setTrackSelectionParameters(b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
+                return;
+            }
+            Tracks.Group best = null, sdhG = null;
+            int bestIdx = -1, sdhIdx = -1;
+            for (Tracks.Group g : tracks.getGroups()) {
+                if (g.getType() != C.TRACK_TYPE_TEXT) continue;
+                for (int i = 0; i < g.length && best == null; i++) {
+                    Format f = g.getTrackFormat(i);
+                    String lang = f.language == null ? "" : f.language.toLowerCase();
+                    String label = f.label == null ? "" : f.label.toLowerCase();
+                    boolean english = lang.startsWith("en") || label.contains("english");
+                    boolean forced = (f.selectionFlags & C.SELECTION_FLAG_FORCED) != 0 || label.contains("forced");
+                    if (!english || forced || !g.isTrackSupported(i)) continue;
+                    // plain English first; an SDH / hearing-impaired version only if there's nothing else
+                    if (label.contains("sdh") || label.contains("hearing")) { if (sdhG == null) { sdhG = g; sdhIdx = i; } }
+                    else { best = g; bestIdx = i; }
+                }
+            }
+            if (best == null) { best = sdhG; bestIdx = sdhIdx; }
+            if (best != null)
+                player.setTrackSelectionParameters(b.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setOverrideForType(new TrackSelectionOverride(best.getMediaTrackGroup(), bestIdx)).build());
+        } finally {
+            h.postDelayed(() -> subsByUs = false, 500);
+        }
+    }
+
     private void report(String state, boolean finished) {
         final String feed = o.get("ember-feed"), imdb = o.get("ember-imdb");
         if (feed == null || feed.isEmpty() || imdb == null || imdb.isEmpty() || player == null) return;
