@@ -355,11 +355,21 @@ final class PlayerModel: ObservableObject, MPVEvents {
         core.set("sid", t.map { String($0.id) } ?? "no")
         remember("sub", t.map { $0.lang.isEmpty ? "und" : $0.lang } ?? "off")
         refreshTracks()
+        resync()
     }
     func selectAudio(_ t: Track) {
         core.set("aid", String(t.id))
         remember("audio", t.lang)
         refreshTracks()
+        resync()
+    }
+    /// Switching a track makes the player re-read the stream around where you are, and on some streams the sound
+    /// came back a little out of step with the picture. A seek to exactly where you are lines them up again.
+    private func resync() {
+        guard started else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.core.command(["seek", "0", "relative+exact"])
+        }
     }
     func setSubScale(_ v: Double) {
         subScale = v
@@ -721,11 +731,24 @@ struct PlayerScreen: View {
         .onPlayPauseCommand { model.togglePause() }
         .onExitCommand {
             if model.scrubbing { model.scrubCancel(); return }
+            // on a button under the timeline: Back goes up to the timeline first
+            if model.controls, let f = focus, f == .subs || f == .audio || f == .next { focus = .bar; model.showControls(); return }
             if model.controls && !model.paused { model.controls = false; focus = .catcher }
             else if model.upNext { model.watchCredits(); focus = .catcher }
             else { model.stop() }
         }
         .onChange(of: model.controls) { _, on in if !on && !model.upNext { focus = .catcher } }
+        // focus lost while the controls are up (a menu closing, a button going away): back onto the timeline,
+        // so it can't end up stuck somewhere under it with nothing highlighted
+        .onChange(of: focus) { _, f in
+            if f == nil && model.controls && !showSubs && !showAudio {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                    if focus == nil && model.controls && !showSubs && !showAudio { focus = .bar }
+                }
+            }
+        }
+        .onChange(of: showSubs) { _, open in if !open { model.showControls(); if focus == nil { focus = .subs } } }
+        .onChange(of: showAudio) { _, open in if !open { model.showControls(); if focus == nil { focus = .audio } } }
         .onChange(of: model.upNext) { _, on in focus = on ? .upPlay : .catcher }
         .confirmationDialog("Subtitles", isPresented: $showSubs) {
             let subs = model.tracks.filter { $0.type == "sub" }
@@ -801,7 +824,9 @@ struct PlayerScreen: View {
                         case .right: model.skip(10)
                         case .down:
                             if model.scrubbing { return }
-                            focus = session.yt == nil ? .subs : .next; model.showControls()
+                            // down to the first button there is (YouTube has no Subtitles/Audio; Next only with a next)
+                            if session.yt == nil { focus = .subs } else if model.hasNext { focus = .next }
+                            model.showControls()
                         default: model.showControls()
                         }
                     }

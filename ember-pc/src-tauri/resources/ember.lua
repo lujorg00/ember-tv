@@ -60,6 +60,11 @@ local function subs_write(t)
     local f = io.open(subfile, "w")
     if f then f:write(utils.format_json(t)); f:close() end
 end
+-- Switching a track makes mpv re-read the stream where you are; on some streams the sound came back a little out
+-- of step with the picture. A seek to exactly where you are lines them up again.
+local function resync()
+    mp.add_timeout(0.35, function() mp.commandv("seek", "0", "relative+exact") end)
+end
 local function pick_english()
     if subs_read()[o.imdb] then mp.set_property("sid", "no") else
         local best
@@ -81,7 +86,10 @@ mp.observe_property("sid", "string", function(_, v)
     local t = subs_read()
     if v == "no" or v == "false" or v == nil then t[o.imdb] = true else t[o.imdb] = nil end
     subs_write(t)
+    resync()
 end)
+-- switching audio too: line the sound back up with the picture
+mp.observe_property("aid", "string", function() if subs_ready then resync() end end)
 mp.observe_property("pause", "bool", function(_, p)
     if started and p ~= nil then post(p and "paused" or "playing") end
 end)
