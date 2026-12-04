@@ -296,7 +296,21 @@ final class PlayerModel: ObservableObject, MPVEvents {
         showControls(for: 3600)
     }
 
-    func scrubEnded() { lastScrub = Date() }
+    func scrubEnded() { lastScrub = Date(); panTravel = 0 }
+
+    // A touch on the remote's surface only becomes a slide once the finger has really moved sideways: resting a
+    // thumb on it (or picking the remote up) used to start one, which paused the film and waited for a click, so
+    // Play/Pause then seemed to need several presses.
+    private var panTravel: CGFloat = 0
+    func panBegan() { panTravel = 0 }
+    func panMoved(_ dx: CGFloat, velocity: CGFloat) {
+        if scrubbing { scrubMove(dx, velocity: velocity); return }
+        panTravel += dx
+        if abs(panTravel) > 60 {
+            scrubBegin()
+            scrubMove(panTravel, velocity: velocity)
+        }
+    }
 
     func scrubCommit() {
         guard let t = scrubTo else { return }
@@ -689,12 +703,12 @@ struct PlayerScreen: View {
 
             // controls hidden: this invisible button has the remote. Click shows the controls; left/right skip 10 s.
             RemotePan(allowed: { (focus == .bar || focus == .catcher) && !showSubs && !showAudio && !model.upNext },
-                      began: { model.scrubBegin(); focus = .bar },
-                      moved: { dx, v in model.scrubMove(dx, velocity: v) },
+                      began: { model.panBegan() },
+                      moved: { dx, v in model.panMoved(dx, velocity: v) },
                       ended: { model.scrubEnded() })
                 .frame(width: 1, height: 1).allowsHitTesting(false)
 
-            Button { model.showControls(); focus = .bar } label: { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }
+            Button { model.togglePause(); model.showControls(); focus = .bar } label: { Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity) }
                 .buttonStyle(BareButtonStyle())
                 .focused($focus, equals: .catcher)
                 .disabled(model.controls || model.upNext)
@@ -738,6 +752,7 @@ struct PlayerScreen: View {
             else { model.stop() }
         }
         .onChange(of: model.controls) { _, on in if !on && !model.upNext { focus = .catcher } }
+        .onChange(of: model.scrubbing) { _, on in if on { focus = .bar } }
         // focus lost while the controls are up (a menu closing, a button going away): back onto the timeline,
         // so it can't end up stuck somewhere under it with nothing highlighted
         .onChange(of: focus) { _, f in
