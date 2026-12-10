@@ -110,6 +110,14 @@ struct RootView: View {
             // back from another app or the screensaver: you may have watched something on the PC meanwhile
             if p == .active, store.homeLoaded, store.playing == nil { store.refreshAfterPlay() }
         }
+        // and every 2 minutes while Ember sits open (the TV switched to the Chromecast and back, say): Continue
+        // watching follows what you watched on the other devices
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
+                if phase == .active, store.homeLoaded, store.playing == nil, store.loading == nil { store.refreshAfterPlay() }
+            }
+        }
     }
 }
 

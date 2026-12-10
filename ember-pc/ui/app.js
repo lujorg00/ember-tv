@@ -687,7 +687,8 @@ async function showHome() {
   const slotTiles = document.createElement("div"); rows.appendChild(slotTiles);
 
   const cwCat = cats.filter(isContinue);
-  if (!hidden.has("cw")) continueRow(cwCat).then(r => { if (r) slotCW.replaceWith(r); });
+  cwState = { cats: cwCat, el: slotCW };
+  if (!hidden.has("cw")) continueRow(cwCat).then(r => { if (r) { slotCW.replaceWith(r); cwState.el = r; } });
   if (!hidden.has("out")) weekCalendar().then(r => { if (r) hero.el.appendChild(r); });
   tileRows(hidden).then(r => { if (r) slotTiles.replaceWith(r); });
   const [topLists, otherLists] = await Promise.all([
@@ -715,6 +716,24 @@ const cwPrefix = /^\s*(?:up\s+)?(?:next|continue|resume)\b[^·•|]*[·•|]\s*/
 function cwName(n) { return String(n || "").replace(cwPrefix, ""); }
 
 /** Continue watching: what you're part-way through (any device), then what's next, as wide cards with episode stills. */
+// Continue watching follows the other devices: on coming back to Ember (window shown again, the TV switched back)
+// and every 2 minutes while Home is open, it's rebuilt in place, unless you're moving along it right then.
+let cwState = null;
+async function refreshCW() {
+  const st = cwState;
+  if (!st || !st.el || !st.el.isConnected || document.body.classList.contains("playing")) return;
+  if (st.el.contains(document.activeElement)) return;   // don't pull the row out from under you
+  await loadProgress();
+  const r = await continueRow(st.cats);
+  if (!r || st !== cwState || !st.el.isConnected || st.el.contains(document.activeElement)) return;
+  r.classList.remove("fade-in");
+  st.el.replaceWith(r);
+  st.el = r;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshCW(); });
+window.addEventListener("focus", () => refreshCW());
+setInterval(() => { if (!document.hidden) refreshCW(); }, 120000);
+
 async function continueRow(cwCat) {
   const items = [];
   const seen = new Set();

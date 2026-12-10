@@ -1041,6 +1041,10 @@ def db():
             trakt_watched INTEGER NOT NULL DEFAULT 0,
             episode_title TEXT)""")
         _db.execute("CREATE INDEX IF NOT EXISTS positions_imdb ON positions(imdb, updated)")
+        # Undo "finished" on episodes a player called finished well before the end (a stream that failed at the
+        # start): they put shows you never watched into Continue watching
+        _db.execute("UPDATE positions SET finished=0 WHERE source='ember' AND finished=1 AND percent < 75")
+        _db.commit()
         # What you've watched in Ember (PC, TV, Apple TV), for Your year: time watched per hour, when you started
         # things, and every time you finished one. Only Ember's own players write here - never Trakt or Omni.
         fresh = not _db.execute("SELECT 1 FROM sqlite_master WHERE name='watch_log'").fetchone()
@@ -1136,7 +1140,9 @@ def report(body):
     dur = float(body["duration"]) if body.get("duration") else None
     pct = min(100.0, pos / dur * 100) if dur else float(body.get("percent", 0))
     state = body.get("state", "playing")
-    finished = bool(body.get("finished")) or pct >= FINISHED_AT
+    # a player saying "finished" only counts near the end (credits): a stream that died at the start and "ended"
+    # used to mark the episode watched, and put a show you never watched into Continue watching
+    finished = (bool(body.get("finished")) and pct >= 75) or pct >= FINISHED_AT
     d = {"key": _key(imdb, typ, season, episode), "imdb": imdb, "type": typ,
          "season": int(season) if typ == "series" else None, "episode": int(episode) if typ == "series" else None,
          "position": pos, "duration": dur, "percent": round(pct, 2), "updated": int(time.time()),
@@ -1797,7 +1803,9 @@ def _progress():
             # the latest thing for this title is finished: nothing to resume (the continue row shows the next episode)
             done.add(r["imdb"])
             continue
-        if r["percent"] < 1:
+        # watched properly: at least 3 minutes, or 5% (a stream opened by mistake, or one that wouldn't play, isn't
+        # somewhere you are)
+        if r["position"] < 180 and r["percent"] < 5:
             continue
         item = {"type": r["type"], "progress": r["percent"], "position": round(r["position"]),
                 "duration": round(r["duration"]) if r["duration"] else None,
