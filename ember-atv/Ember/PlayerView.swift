@@ -265,6 +265,7 @@ final class PlayerModel: ObservableObject, MPVEvents {
         guard started, dur > 0, !done, !upNext else { return }
         lastScrub = Date()
         if scrubTo == nil {
+            swipeSpeed = 0
             Diag.log("player: slide started at \(Int(pos))s")
             skipTarget = nil
             skipStreak = 0
@@ -285,12 +286,17 @@ final class PlayerModel: ObservableObject, MPVEvents {
         showControls(for: 3600)
     }
 
-    /// dx: how far the finger moved; faster slides cover more ground.
+    /// dx: how far the finger moved. Like YouTube's: a slow slide is fine-grained (a whole swipe across the surface
+    /// moves about 2.5% of the film, at least a minute), and the faster you swipe the further it goes (up to about a
+    /// third of the film a swipe). The speed is smoothed, so one jittery reading doesn't fling the marker.
+    private var swipeSpeed: CGFloat = 0
     func scrubMove(_ dx: CGFloat, velocity: CGFloat) {
         guard let t = scrubTo, dur > 0 else { return }
         lastScrub = Date()
-        let perPoint = max(0.15, dur / 12000) * Double(1 + min(7, abs(velocity) / 900))
-        let to = max(0, min(dur - 2, t + Double(dx) * perPoint))
+        swipeSpeed = swipeSpeed * 0.75 + abs(velocity) * 0.25
+        let base = max(60, dur * 0.025) / 1500
+        let gain = 1 + min(13, pow(Double(swipeSpeed) / 1200, 2) * 6)
+        let to = max(0, min(dur - 2, t + Double(dx) * base * gain))
         scrubTo = to
         thumbs?.request(to)
         showControls(for: 3600)
@@ -302,14 +308,10 @@ final class PlayerModel: ObservableObject, MPVEvents {
     // thumb on it (or picking the remote up) used to start one, which paused the film and waited for a click, so
     // Play/Pause then seemed to need several presses.
     private var panTravel: CGFloat = 0
-    func panBegan() { panTravel = 0 }
+    func panBegan() { panTravel = 0; scrubBegin() }   // the touch handler only says "began" after a deliberate sideways slide
     func panMoved(_ dx: CGFloat, velocity: CGFloat) {
-        if scrubbing { scrubMove(dx, velocity: velocity); return }
-        panTravel += dx
-        if abs(panTravel) > 60 {
-            scrubBegin()
-            scrubMove(panTravel, velocity: velocity)
-        }
+        if !scrubbing { scrubBegin() }
+        scrubMove(dx, velocity: velocity)
     }
 
     func scrubCommit() {
@@ -340,7 +342,15 @@ final class PlayerModel: ObservableObject, MPVEvents {
     /// Left/right on the timeline. Pressing (or holding) quickly speeds up: 10 s, then 30 s, then 1 and 2 minutes a press.
     func skip(_ s: Double) {
         // the move that ends a slide on the touch surface isn't a skip
-        if scrubbing || Date().timeIntervalSince(lastScrub) < 0.5 { return }
+        if Date().timeIntervalSince(lastScrub) < 0.5 { return }
+        // while sliding, a press on the left or right of the remote nudges the marker 10 s, for the last bit of aim
+        if let t = scrubTo {
+            let to = max(0, min(dur - 2, t + s))
+            scrubTo = to
+            thumbs?.request(to)
+            showControls(for: 3600)
+            return
+        }
         let now = Date()
         let dir: Double = s < 0 ? -1 : 1
         if now.timeIntervalSince(lastSkip) < 0.7 && dir == skipDir { skipStreak += 1 } else { skipStreak = 0; skipTarget = nil }
