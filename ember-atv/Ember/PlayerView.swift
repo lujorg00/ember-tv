@@ -944,7 +944,9 @@ struct Timeline: View {
                         .offset(x: min(max(0, g.size.width * sf - pw / 2), g.size.width - pw), y: -(ph / 2 + 60))
                     }
                 }
-                .frame(maxHeight: .infinity)
+                // a fixed height: the preview picture is taller than the bar, and with a stretchy height it made the
+                // whole row that tall and pushed the bar down onto the buttons while you slid
+                .frame(width: g.size.width, height: g.size.height)
             }
             .frame(height: 36)
             HStack {
