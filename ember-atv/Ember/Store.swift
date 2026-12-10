@@ -410,7 +410,10 @@ final class Store: ObservableObject {
             relQueue.subtract(ids)
             guard let r = try? await API.post("/release", ["ids": ids], timeout: 20) else { return }
             let items = r.obj("items")
-            for i in ids { if let j = items[i] as? JSON { release[i] = Release(j) } }
+            // one change for the lot: each single change made every card on the page redraw
+            var next = release
+            for i in ids { if let j = items[i] as? JSON { next[i] = Release(j) } }
+            if next.count != release.count { release = next }
         }
     }
 

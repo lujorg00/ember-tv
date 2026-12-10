@@ -98,16 +98,28 @@ extension View {
     func remember(_ key: String) -> some View { modifier(Remember(key: key)) }
 
     /// Notes what has the focus; coming back from a details page (the stack getting shorter), puts it back there.
+    /// The watching is done by a tiny view of its own: when the page itself read the focus, every move of the focus
+    /// made the whole page (every row and card) work itself out again, which is what made moving around sluggish.
     func rememberFocus(_ focus: FocusState<String?>.Binding, last: Binding<String?>, depth: Int) -> some View {
-        self
-            .onChange(of: focus.wrappedValue) { _, k in if let k { last.wrappedValue = k } }
+        background(FocusRestorer(focus: focus, last: last, depth: depth))
+    }
+}
+
+private struct FocusRestorer: View {
+    let focus: FocusState<String?>.Binding
+    @Binding var last: String?
+    let depth: Int
+    var body: some View {
+        Color.clear
+            .onChange(of: focus.wrappedValue) { _, k in if let k { last = k } }
             .onChange(of: depth) { old, new in
-                guard new < old, let k = last.wrappedValue else { return }
+                guard new < old, let k = last else { return }
                 Task {
                     try? await Task.sleep(nanoseconds: 60_000_000)
                     focus.wrappedValue = k
                 }
             }
+            .allowsHitTesting(false)
     }
 }
 
