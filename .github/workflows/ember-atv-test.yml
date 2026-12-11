@@ -13,6 +13,9 @@ concurrency:
   group: ember-atv-test
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   test:
     runs-on: macos-15
@@ -58,6 +61,27 @@ jobs:
           xcrun xcresulttool export attachments --path ui.xcresult --output-path shots || true
           ls -la shots | head -50
           tail -60 test.log > shots/test-log-tail.txt || true
+      - name: Name them by step, shrink them, and put them on the atv-test release
+        if: always()
+        working-directory: ember-atv
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p named
+          python3 - <<'PY2'
+          import json, os, shutil, re
+          m = json.load(open("shots/manifest.json"))
+          for t in m:
+              for a in t.get("attachments", []):
+                  name = re.sub(r"_0_[0-9A-F-]+\.png$", "", a["suggestedHumanReadableName"])
+                  name = re.sub(r"[^\w ,.-]", "", name).strip().replace(" ", "_")
+                  shutil.copy(os.path.join("shots", a["exportedFileName"]), f"named/{name}.png")
+          PY2
+          for f in named/*.png; do sips -s format jpeg -s formatOptions 70 -Z 1280 "$f" --out "${f%.png}.jpg" >/dev/null; done
+          cp shots/test-log-tail.txt named/ 2>/dev/null || true
+          (cd named && zip -q ../player-screens.zip *.jpg *.txt)
+          gh release view atv-test >/dev/null 2>&1 || gh release create atv-test --title "Apple TV player test pictures" --notes "From the simulator test (ember-atv-test.yml). Replaced on every run." --prerelease
+          gh release upload atv-test player-screens.zip --clobber
       - uses: actions/upload-artifact@v4
         if: always()
         with:
