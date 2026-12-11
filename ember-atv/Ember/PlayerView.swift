@@ -169,7 +169,7 @@ final class PlayerModel: ObservableObject, MPVEvents {
         ticks += 1
         smoothTick()
         if started && !paused && ticks % 60 == 0 {
-            Diag.log("frames: \(String(format: "%.3f", core.double("container-fps")))fps on a \(String(format: "%.2f", core.double("display-fps")))Hz screen, dropped \(core.int("frame-drop-count")) + \(core.int("decoder-frame-drop-count")) decoding, late \(core.int("vo-delayed-frame-count")), mistimed \(core.int("mistimed-frame-count"))")
+            Diag.log("frames: \(String(format: "%.3f", core.double("container-fps")))fps on a \(String(format: "%.2f", core.double("display-fps")))Hz screen, dropped \(core.int("frame-drop-count")) + \(core.int("decoder-frame-drop-count")) decoding, late \(core.int("vo-delayed-frame-count")), mistimed \(core.int("mistimed-frame-count")), sync \(core.string("video-sync") ?? "?"), a/v \(String(format: "%+.3f", core.double("avsync")))s, sound delay \(Int(audioDelay * 1000))ms")
         }
     }
     private var ticks = 0
@@ -400,6 +400,15 @@ final class PlayerModel: ObservableObject, MPVEvents {
         core.set("sub-scale", String(v))
         UserDefaults.standard.set(v, forKey: "subSize")
     }
+    /// Sound earlier/later for this Apple TV (a soundbar adds its own delay); kept for every video.
+    @Published var audioDelay = UserDefaults.standard.double(forKey: "audioDelay")
+    func nudgeAudio(_ by: Double) {
+        audioDelay = by == 0 ? 0 : (audioDelay + by * 1000).rounded() / 1000
+        UserDefaults.standard.set(audioDelay, forKey: "audioDelay")
+        core.set("audio-delay", String(audioDelay))
+        Diag.log("player: sound sync set to \(Int(audioDelay * 1000)) ms")
+    }
+
     func nudgeSubs(_ by: Double) {
         if by == 0 { core.set("sub-delay", "0") } else { core.command(["add", "sub-delay", String(by)]) }
         refreshTracks()
@@ -795,12 +804,21 @@ struct PlayerScreen: View {
             ForEach(model.tracks.filter { $0.type == "audio" }) { t in
                 Button((t.selected ? "✓ " : "") + t.label) { model.selectAudio(t) }
             }
+            // lip sync: a soundbar runs a little behind the picture; set once, kept for every video on this Apple TV
+            Button("Sound sync: sound earlier (−40 ms)") { model.nudgeAudio(-0.04); reopenAudio() }
+            Button("Sound sync: sound later (+40 ms)") { model.nudgeAudio(0.04); reopenAudio() }
+            if model.audioDelay != 0 {
+                Button("Sound sync: reset (now \(Int(model.audioDelay * 1000)) ms)") { model.nudgeAudio(0); reopenAudio() }
+            }
         }
     }
 
     /// Size and timing changes keep the menu open (it closes itself after each choice), so you can see the effect and go again.
     private func reopenSubs() {
         Task { try? await Task.sleep(nanoseconds: 450_000_000); showSubs = true }
+    }
+    private func reopenAudio() {
+        Task { try? await Task.sleep(nanoseconds: 450_000_000); showAudio = true }
     }
 
     // MARK: the title when a stream starts: stays about 13 s, then fades away

@@ -113,6 +113,14 @@ final class MPVCore {
         opt("sub-ass-override", "scale")
         opt("sub-ass-style-overrides", "BorderStyle=1")
         opt("sub-scale", String(UserDefaults.standard.object(forKey: "subSize") as? Double ?? 1.0))
+        // Frames timed to the screen, not to the sound card: with the TV matched to the film's frame rate, the
+        // sound is nudged imperceptibly to keep pace with the screen, instead of a frame being dropped or doubled
+        // every so often when the two clocks drift (the occasional jump).
+        #if os(tvOS)
+        opt("video-sync", "display-resample")
+        #endif
+        // Lip sync with a soundbar: a fixed offset you set once in the player's Audio menu (kept on this Apple TV)
+        opt("audio-delay", String(UserDefaults.standard.double(forKey: "audioDelay")))
         opt("cache", "yes")
         opt("demuxer-max-bytes", "150MiB")
         opt("demuxer-max-back-bytes", "40MiB")
