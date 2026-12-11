@@ -413,7 +413,7 @@ final class PlayerModel: ObservableObject, MPVEvents {
     /// Sound earlier/later for this Apple TV (a soundbar adds its own delay); kept for every video.
     @Published var audioDelay = UserDefaults.standard.double(forKey: "audioDelay")
     func nudgeAudio(_ by: Double) {
-        audioDelay = by == 0 ? 0 : (audioDelay + by * 1000).rounded() / 1000
+        audioDelay = by == 0 ? 0 : ((audioDelay + by) * 1000).rounded() / 1000   // (was stuck at ±40 ms)
         UserDefaults.standard.set(audioDelay, forKey: "audioDelay")
         core.set("audio-delay", String(audioDelay))
         Diag.log("player: sound sync set to \(Int(audioDelay * 1000)) ms")
@@ -441,6 +441,11 @@ final class PlayerModel: ObservableObject, MPVEvents {
             st[p] = core.string(p) ?? ""
         }
         st["screenFps"] = UIScreen.main.maximumFramesPerSecond
+        // how late the sound reaches the speakers after it leaves the Apple TV (TV, soundbar), as tvOS sees it
+        let au = AVAudioSession.sharedInstance()
+        st["outputLatency"] = au.outputLatency
+        st["ioBuffer"] = au.ioBufferDuration
+        st["audioRoute"] = au.currentRoute.outputs.map { "\($0.portType.rawValue) \($0.portName) ch\($0.channels?.count ?? 0)" }.joined(separator: ", ")
         // frames dropped in each second of the last two minutes: shows whether it's steady or in bursts
         st["dropsPerSecond"] = zip(dropHist.dropFirst(), dropHist).map { $0 - $1 }.map(String.init).joined(separator: " ")
         Diag.log("report: sent from the player at \(Int(pos))s (focus \(focus))")
