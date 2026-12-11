@@ -120,7 +120,7 @@ final class MPVCore {
         // Lip sync with a soundbar: a fixed offset you set once in the player's Audio menu (kept on this Apple TV)
         opt("audio-delay", String(UserDefaults.standard.double(forKey: "audioDelay")))
         opt("cache", "yes")
-        opt("demuxer-max-bytes", "150MiB")
+        opt("demuxer-max-bytes", "400MiB")   // ~45 s of a big 4K remux (was 150: ~15 s), rides out slow patches
         opt("demuxer-max-back-bytes", "40MiB")
         opt("network-timeout", "20")
         opt("keep-open", "no")
