@@ -123,6 +123,14 @@ final class Store: ObservableObject {
         playing = nil
     }
     @Published var playing: PlaySession?
+    /// which tab is showing (Home is 0)
+    @Published var tab = 0
+    /// bumped by "go Home": every tab goes back to its first page, and Home to its top
+    @Published var homeTick = 0
+    func goHome(_ to: Int = 0) {
+        withAnimation { tab = to }
+        homeTick += 1
+    }
     /// The next thing played starts watching together (the Watch together button).
     var togetherNext = false
     @Published var progressVersion = 0                  // bumps after playback, so open pages refresh

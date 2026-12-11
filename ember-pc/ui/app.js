@@ -284,6 +284,7 @@ function restorePage(page, where) {
 function go(page, ...args) {
   document.querySelectorAll(".nav").forEach(b => b.classList.toggle("on", b.dataset.page === page));
   keepPage();
+  if (page === "home" && !args.length) navStack.length = 0;   // Home is the bottom: Back never goes past it
   navStack.push([page, args]);
   if (navStack.length > 30) navStack.shift();
   if (KEEP.has(page) && !args.length && restorePage(page, false)) return;

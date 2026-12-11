@@ -219,11 +219,18 @@
     if (closeMenu()) return true;
     const dr = document.querySelector(".tp-drawer.open");
     if (dr) { dr.classList.remove("open"); setTimeout(() => setFocus(first()), 50); return true; }
-    // anywhere but Home: straight back to Home (kept as you left it)
+    // as other TV apps do: each Back goes back one page; from a top page (Films, Search…) it's Home; on Home it goes
+    // up to the top first, then to the menu
     const top = typeof navStack !== "undefined" && navStack.length ? navStack[navStack.length - 1][0] : "home";
     if (top !== "home") {
-      if (navStack.length && navStack[0][0] === "home") { navStack.splice(1); navStack.push(["", []]); back(); }
-      else go("home");
+      if (navStack.length > 1) back();
+      else { navStack.length = 0; go("home"); }
+      return true;
+    }
+    const view = document.getElementById("view");
+    if (cur && !cur.closest("#side") && view.scrollTop > 40) {
+      view.scrollTo({ top: 0, behavior: "smooth" });
+      setTimeout(() => { const f = all().filter(el => !el.closest("#side")); if (f.length) setFocus(first(f)); }, 250);
       return true;
     }
     if (cur && cur.closest("#side")) return false;

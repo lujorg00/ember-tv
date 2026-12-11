@@ -23,7 +23,7 @@ struct WhatToWatchView: View {
                 }
                 .scrollClipDisabled()
             }
-          }
+          }.tabRoot()
           .navigationDestination(for: Meta.self) { m in DetailView(meta: m) }
         }
     }

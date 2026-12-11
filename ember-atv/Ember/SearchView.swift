@@ -39,7 +39,7 @@ struct SearchView: View {
             }
             .scrollClipDisabled()
             .searchable(text: $q, prompt: "Search, or ask: rom coms from the 2000s…")
-          }
+          }.tabRoot()
             .navigationDestination(for: Meta.self) { m in DetailView(meta: m) }
         }
         .task(id: q) {

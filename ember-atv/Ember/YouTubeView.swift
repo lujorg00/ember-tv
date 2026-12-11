@@ -69,7 +69,7 @@ struct YouTubeView: View {
                 }
                 .padding(.leading, 150)
                 railView
-            }
+            }.tabRoot()
             .navigationDestination(for: YTChannel.self) { c in
                 ZStack { YT.bg.ignoresSafeArea(); YTGrid(source: "/yt/channel/\(c.id)", title: c.name, open: open).padding(.leading, 60) }
             }

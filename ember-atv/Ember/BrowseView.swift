@@ -33,7 +33,7 @@ struct BrowseView: View {
             .scrollClipDisabled()
             .quietWhileScrolling()
             .ignoresSafeArea()
-          }
+          }.tabRoot()
             .environment(\.focusMemory, $focusKey)
             .navigationDestination(for: Meta.self) { m in DetailView(meta: m) }
             .navigationDestination(for: Tile.self) { t in TilePage(tile: t, type: type) }

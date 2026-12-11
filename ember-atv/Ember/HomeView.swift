@@ -66,13 +66,53 @@ struct HomeView: View {
             .quietWhileScrolling()
             .ignoresSafeArea()
           }
+            .modifier(BackToTop(focus: $focusKey, topKey: { store.cw.first.map { "cw|\($0.id)" } ?? store.rows.first.flatMap { r in r.metas.first.map { "\(r.id)|\($0.id)" } } }))
             .environment(\.focusMemory, $focusKey)
             .navigationDestination(for: Meta.self) { m in DetailView(meta: m) }
             .navigationDestination(for: Tile.self) { t in TilePage(tile: t, type: "") }
         }
         .rememberFocus($focusKey, last: $lastKey, depth: path.count)
+        .onChange(of: store.homeTick) { _, _ in
+            if !path.isEmpty { path = NavigationPath() }
+            Task { try? await Task.sleep(nanoseconds: 150_000_000); focusKey = store.cw.first.map { "cw|\($0.id)" } }
+        }
+        .onChange(of: store.tab) { old, new in   // coming back to Home from another tab: its first page
+            if new == 0, old != 0, !path.isEmpty { path = NavigationPath() }
+        }
     }
 }
+
+/// Back on Home, as other TV apps do: from further down the page it goes up to the top first (Continue watching);
+/// from the top, the usual (up to the tabs, then out of Ember). Kept apart from the page so focus moves don't redraw it.
+private struct BackToTop: ViewModifier {
+    let focus: FocusState<String?>.Binding
+    let topKey: () -> String?
+    @State private var deep = false
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: focus.wrappedValue) { _, k in
+                let d = k != nil && !(k!.hasPrefix("cw|")) && k != topKey()
+                if d != deep { deep = d }
+            }
+            .onExitCommand(perform: deep ? {
+                deep = false
+                withAnimation { focus.wrappedValue = topKey() }
+            } : nil)
+    }
+}
+
+/// Back on the first page of any other tab: Home.
+struct TabRoot: ViewModifier {
+    @EnvironmentObject var store: Store
+    func body(content: Content) -> some View {
+        content.onExitCommand { store.goHome() }
+    }
+}
+
+extension View {
+    func tabRoot() -> some View { modifier(TabRoot()) }
+}
+
 
 // MARK: - coming back to the same spot
 

@@ -1155,8 +1155,8 @@ def report(body):
             db().execute("CREATE TABLE IF NOT EXISTS dismissed (imdb TEXT PRIMARY KEY, at INTEGER)")
             if db().execute("DELETE FROM dismissed WHERE imdb=? AND at<?", (d["imdb"], d["updated"] - 60)).rowcount:
                 db().commit()
-        with _cache_lock:
-            _cache.pop("up-next", None)
+    with _cache_lock:
+        _cache.pop("up-next", None)
     try:
         _log_watch(prev, d, state)
     except Exception as e:
@@ -1830,8 +1830,10 @@ def _next_after(imdb, season, episode):
         for s, e in ((season, episode + 1), (season + 1, 1)):
             try:
                 eps = _tmdb(f"/tv/{tv}/season/{s}").get("episodes", [])
-            except Exception:
-                continue
+            except urllib.error.HTTPError as x:
+                if x.code == 404:   # no such season (yet)
+                    continue
+                raise               # TMDB having a moment: not cached, asked again next time
             ep = next((x for x in eps if x.get("episode_number") == e), None)
             if ep and ep.get("air_date") and ep["air_date"] <= today:
                 return {"season": s, "episode": e, "episodeTitle": ep.get("name") or ""}
@@ -1839,12 +1841,15 @@ def _next_after(imdb, season, episode):
     return cached(f"next-after:{imdb}:{season}:{episode}", 12 * 3600, build)
 
 
+_next_good = {}
+
+
 def up_next():
     """Shows whose latest episode in Ember is finished, with the next one that's out: Continue watching's 'Next'
     cards, worked out from what you watched in Ember itself, so they don't depend on Trakt or the addon's list."""
     def build():
         # only what you've been watching in Ember lately (as Netflix or Omni would): not your older Trakt history
-        cutoff = time.time() - 14 * 86400
+        cutoff = time.time() - 30 * 86400
         with _db_lock:
             rows = [_row(r) for r in db().execute(
                 "SELECT * FROM positions WHERE type='series' AND source='ember' AND updated>? ORDER BY updated DESC",
@@ -1858,17 +1863,24 @@ def up_next():
         for r in rows:   # a part-way episode before the furthest one you've finished doesn't count (you've moved on)
             if not r["finished"] and r["season"] is not None and (r["season"], r["episode"] or 0) < furthest.get(r["imdb"], (-1, -1)):
                 continue
+            # a few seconds of the next episode (it started by itself, or you opened it and went) isn't watching it:
+            # Continue watching leaves those out, so the show stays as 'Next' rather than vanishing from both lists
+            if not r["finished"] and r["position"] < 180 and r["percent"] < 5:
+                continue
             latest.setdefault(r["imdb"], r)
         out = []
         for imdb, r in latest.items():
             if not r["finished"] or r["season"] is None or gone.get(imdb, 0) >= r["updated"]:
                 continue
-            if len(out) >= 6:
+            if len(out) >= 20:
                 break
+            key = (imdb, int(r["season"]), int(r["episode"] or 0))
             try:
-                n = _next_after(imdb, int(r["season"]), int(r["episode"]))
-            except Exception:
-                n = {}
+                n = _next_after(*key)
+                _next_good[key] = n
+            except Exception as e:   # couldn't ask TMDB just now: use the last answer rather than dropping the show
+                print(f"[ember-feed] next episode lookup failed for {imdb}: {e}", flush=True)
+                n = _next_good.get(key, {})
             if n:
                 out.append(dict(n, imdb=imdb, updated=r["updated"]))
         return out
@@ -5012,13 +5024,21 @@ class Handler(BaseHTTPRequestHandler):
         rows (New ... For You, All Time Recommendations) are steered by your loves on the way through.
         Lists are answered from the last copy straight away and refreshed behind the scenes (Home loads quicker)."""
         up = CFG["addon_upstream"].rstrip("/")
-        body, ctype, code = addon_get(rest)
         m = re.fullmatch(r"/catalog/(movie|series)/([^/]+)\.json", rest.split("?")[0])
-        if m and code == 200:
+        name = ""
+        if m:
             try:
                 man = cached("addon-manifest", 3600, lambda: json.loads(http_get(up + "/manifest.json", timeout=15)))
                 name = next((c.get("name", "") for c in man.get("catalogs", [])
                              if c.get("type") == m.group(1) and c.get("id") == urllib.parse.unquote(m.group(2))), "")
+            except Exception:
+                pass
+        if m and m.group(1) == "series" and re.search(r"pick up|left off|continue", name, re.I):
+            body, ctype, code = b'{"metas": []}', "application/json", 200
+        else:
+            body, ctype, code = addon_get(rest)
+        if m and code == 200:
+            try:
                 all_time = bool(re.search(r"alltime", urllib.parse.unquote(m.group(2)), re.I) or re.search(r"all.?time", name, re.I))
                 if all_time or re.search(r"for you|recommend", name, re.I):
                     j = json.loads(body)

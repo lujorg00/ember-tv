@@ -34,7 +34,6 @@ struct RootView: View {
     @EnvironmentObject var notices: Notices
     @Environment(\.scenePhase) private var phase
     @State private var lastCrash: [String]?
-    @State private var tab = 0
 
     private var inviteTitle: String {
         guard let inv = notices.invite else { return "" }
@@ -47,7 +46,8 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Theme.bg.ignoresSafeArea()
-            TabView(selection: $tab) {
+            // picking the tab you're already on (Home, say) takes it back to its first page
+            TabView(selection: Binding(get: { store.tab }, set: { t in if t == store.tab { store.goHome(t) } else { store.tab = t } })) {
                 HomeView()
                     .tabItem { Label("Home", systemImage: "house") }.tag(0)
                 BrowseView(type: "movie")
@@ -65,8 +65,6 @@ struct RootView: View {
                 SettingsView()
                     .tabItem { Label("Settings", systemImage: "slider.horizontal.3") }.tag(6)
             }
-            // Back (the remote's Back / Menu button) on any page but Home takes you to Home; on Home it works as usual
-            .onExitCommand(perform: tab == 0 ? nil : { withAnimation { tab = 0 } })
             if let l = store.loading { LoadingView(state: l, cancel: { store.cancelLoading() }).transition(.opacity).zIndex(2) }
             NoticeOverlay().zIndex(4)
             if let t = store.toast {

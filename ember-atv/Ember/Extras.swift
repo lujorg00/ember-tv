@@ -112,7 +112,7 @@ struct YearView: View {
                 .padding(.horizontal, 90).padding(.top, 50).padding(.bottom, 80)
             }
             .scrollClipDisabled()
-          }
+          }.tabRoot()
             .navigationDestination(for: Meta.self) { m in DetailView(meta: m) }
         }
         .task(id: year) {
