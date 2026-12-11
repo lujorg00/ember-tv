@@ -4005,6 +4005,54 @@ def client_log():
     return {"lines": lines}
 
 
+# ------------------------------------------------------------------ "Report a problem" (the player's button)
+# What the player was doing at that moment, plus the last few minutes of the apps' log, saved on the Pi
+# (~/ember-feed/reports) and, when set up (lucapi/report-setup.sh), sent to your private GitHub repo for Claude to
+# read. Stream links are cut down to their site's name first: they carry your debrid account in them.
+REPORTS = HERE / "reports"
+
+
+def _no_links(s):
+    return re.sub(r"https?://[^\s\"'<>]+", lambda m: "<" + (urllib.parse.urlparse(m.group(0)).netloc or "link") + ">", s)
+
+
+def report_problem(body):
+    REPORTS.mkdir(exist_ok=True)
+    stamp = datetime.now(TZ).strftime("%Y-%m-%d_%H-%M-%S")
+    dev = re.sub(r"[^\w-]", "", str(body.get("device", "device")))[:20] or "device"
+    try:
+        tail = CLIENT_LOG.read_text(errors="replace").splitlines()[-250:]
+    except OSError:
+        tail = []
+    rep = {"at": stamp, "device": dev, "state": json.loads(_no_links(json.dumps(body.get("state") or {}))),
+           "log": [_no_links(l) for l in tail]}
+    name = f"{stamp}_{dev}.json"
+    (REPORTS / name).write_text(json.dumps(rep, indent=1))
+    for old in sorted(REPORTS.glob("*.json"))[:-60]:   # the newest 60 are kept
+        old.unlink()
+    threading.Thread(target=_report_send, args=(name, rep), daemon=True).start()
+    print(f"[ember-feed] problem report saved: {name}", flush=True)
+    return {"ok": True, "name": name}
+
+
+def _report_send(name, rep):
+    g = CFG.get("github") or {}
+    if not g.get("token") or not g.get("repo"):
+        return
+    try:
+        import base64
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{g['repo']}/contents/reports/{name}", method="PUT",
+            data=json.dumps({"message": f"Report from {rep['device']} at {rep['at']}",
+                             "content": base64.b64encode(json.dumps(rep, indent=1).encode()).decode()}).encode(),
+            headers={"Authorization": f"Bearer {g['token']}", "Accept": "application/vnd.github+json",
+                     "User-Agent": "ember-feed"})
+        urllib.request.urlopen(req, timeout=20).read()
+        print(f"[ember-feed] problem report sent to GitHub: {name}", flush=True)
+    except Exception as e:
+        print(f"[ember-feed] problem report not sent to GitHub: {e}", flush=True)
+
+
 def in_cinemas():
     """Films showing in UK cinemas now (TMDB 'now playing', GB): {"items": [imdb, ...]}. Refreshed every 6 hours."""
     def build():
@@ -4714,6 +4762,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(mark_watched(body))
             elif path == "/love":
                 self._json(set_love(body))
+            elif path == "/report":
+                self._json(report_problem(body))
             elif path == "/client/log":
                 self._json(client_log_add(body))
             elif path == "/together/start":

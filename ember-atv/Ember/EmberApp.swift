@@ -101,6 +101,14 @@ struct RootView: View {
                 .overlay { NoticeOverlay().environmentObject(notices) }
         }
         .task {
+            // the build's own player test (EmberUITests): straight into the player with the test video, no lucapi
+            if ProcessInfo.processInfo.arguments.contains("-uitest-player"),
+               let url = Bundle.main.url(forResource: "ember-test", withExtension: "mp4") {
+                store.playing = PlaySession(meta: Meta(["id": "tt0000001", "type": "movie", "name": "Test video"]),
+                                            season: nil, episode: nil, epTitle: "", start: 0,
+                                            ranked: [Ranked(["url": url.absoluteString, "name": "Test", "title": "Test video 360p"])])
+                return
+            }
             lastCrash = Diag.reportLastRun()
             Diag.log("app: started, version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")")
             notices.start()

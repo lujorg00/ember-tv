@@ -59,6 +59,14 @@ final class PlayerModel: ObservableObject, MPVEvents {
 
     func begin(_ s: PlaySession, store: Store) {
         guard session == nil else { return }
+        // the build's own player test (EmberUITests): open a slide by itself, to photograph the timeline mid-slide
+        if ProcessInfo.processInfo.arguments.contains("-uitest-scrub") {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 6_000_000_000)
+                self?.scrubBegin()
+                self?.scrubMove(400, velocity: 0)
+            }
+        }
         Diag.log("player: \(s.title) · stream \(s.n + 1) of \(s.ranked.count) · \(s.stream.badges.joined(separator: " ")) · \(s.stream.label)")
         Diag.startedPlaying(s.title)
         session = s
@@ -409,6 +417,33 @@ final class PlayerModel: ObservableObject, MPVEvents {
         Diag.log("player: sound sync set to \(Int(audioDelay * 1000)) ms")
     }
 
+    // MARK: Report a problem
+
+    /// Everything about this moment that helps work out what went wrong, sent to lucapi with the log.
+    func reportProblem(focus: String) {
+        guard let s = session else { return }
+        var st: [String: Any] = [
+            "app": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
+            "title": s.title, "stream": s.stream.label, "badges": s.stream.badges.joined(separator: " "),
+            "host": URL(string: s.stream.url)?.host ?? "", "position": pos, "duration": dur,
+            "paused": paused, "buffering": buffering, "scrubbing": scrubbing, "controls": controls,
+            "upNext": upNext, "focus": focus, "soundDelay": audioDelay, "subDelay": subDelay,
+            "tracks": tracks.map { "\($0.type) \($0.id) \($0.label)\($0.selected ? " (on)" : "")" }]
+        for p in ["video-params/w", "video-params/h", "video-params/gamma", "video-params/primaries", "video-format",
+                  "hwdec-current", "container-fps", "display-fps", "estimated-display-fps", "avsync", "video-sync",
+                  "audio-codec-name", "audio-params/channel-count", "current-ao", "sid", "aid", "frame-drop-count",
+                  "decoder-frame-drop-count", "vo-delayed-frame-count", "mistimed-frame-count",
+                  "demuxer-cache-duration", "cache-buffering-state", "target-colorspace-hint"] {
+            st[p] = core.string(p) ?? ""
+        }
+        Diag.log("report: sent from the player at \(Int(pos))s (focus \(focus))")
+        Task {
+            try? await Task.sleep(nanoseconds: 800_000_000)   // the log line above reaches lucapi first
+            let ok = (try? await API.post("/report", ["device": API.deviceName, "state": st], timeout: 15)) != nil
+            tgSay(ok ? "Reported. Tell Claude roughly when." : "Couldn't reach lucapi to send the report.")
+        }
+    }
+
     func nudgeSubs(_ by: Double) {
         if by == 0 { core.set("sub-delay", "0") } else { core.command(["add", "sub-delay", String(by)]) }
         refreshTracks()
@@ -699,7 +734,7 @@ struct PlayerScreen: View {
     @State private var showSubs = false
     @State private var showAudio = false
 
-    enum Field: Hashable { case catcher, bar, subs, audio, next, upPlay, upStay }
+    enum Field: Hashable { case catcher, bar, subs, audio, next, report, upPlay, upStay }
 
     var body: some View {
         ZStack {
@@ -765,7 +800,7 @@ struct PlayerScreen: View {
         .onExitCommand {
             if model.scrubbing { model.scrubCancel(); return }
             // on a button under the timeline: Back goes up to the timeline first
-            if model.controls, let f = focus, f == .subs || f == .audio || f == .next { focus = .bar; model.showControls(); return }
+            if model.controls, let f = focus, f == .subs || f == .audio || f == .next || f == .report { focus = .bar; model.showControls(); return }
             if model.controls && !model.paused { model.controls = false; focus = .catcher }
             else if model.upNext { model.watchCredits(); focus = .catcher }
             else { model.stop() }
@@ -890,6 +925,13 @@ struct PlayerScreen: View {
                             .buttonStyle(EmberButtonStyle(primary: false))
                             .focused($focus, equals: .next)
                     }
+                    Spacer(minLength: 0)
+                    // one press: what the player's doing right now, and the last few minutes of its log, go to lucapi
+                    Button { model.reportProblem(focus: String(describing: focus)) } label: {
+                        Label("Report a problem", systemImage: "exclamationmark.bubble")
+                    }
+                    .buttonStyle(EmberButtonStyle(primary: false))
+                    .focused($focus, equals: .report)
                 }
                 .onMoveCommand { d in if d == .up { focus = .bar }; model.showControls() }
             }

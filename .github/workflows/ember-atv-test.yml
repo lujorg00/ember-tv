@@ -1,0 +1,66 @@
+name: Test Ember for Apple TV (simulator)
+
+# Plays the bundled test video on an Apple TV simulator and works the remote through the player's controls,
+# photographing each step. The pictures are kept with the run as "player-screens", for checking layout and focus
+# before an update reaches the TV.
+on:
+  push:
+    branches: [main]
+    paths: ['ember-atv/**', '.github/workflows/ember-atv-test.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: ember-atv-test
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          brew install xcodegen
+          xcodebuild -version
+      - name: Generate the Xcode project
+        working-directory: ember-atv
+        run: xcodegen generate
+      - name: Pick an Apple TV simulator
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          for rt,devs in sorted(d.items(), reverse=True):
+              if "tvOS" in rt:
+                  for x in devs:
+                      if "Apple TV 4K" in x["name"]:
+                          print(x["udid"]); raise SystemExit
+          ')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID" || true
+      - name: Run the player test
+        working-directory: ember-atv
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          xcodebuild test -project Ember.xcodeproj -scheme Ember \
+            -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath ui.xcresult \
+            -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | \
+            grep -E "error:|Test Case|\*\* TEST" || true
+      - name: Take out the pictures
+        if: always()
+        working-directory: ember-atv
+        run: |
+          mkdir -p shots
+          xcrun xcresulttool export attachments --path ui.xcresult --output-path shots || true
+          ls -la shots | head -50
+          tail -60 test.log > shots/test-log-tail.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: player-screens
+          path: ember-atv/shots
+          retention-days: 14

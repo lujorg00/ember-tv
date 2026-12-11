@@ -15,7 +15,8 @@ targets:
   Ember:
     type: application
     platform: tvOS
-    scheme: {}
+    scheme:
+      testTargets: [EmberUITests]
     sources:
       - path: Ember
     dependencies:
@@ -28,7 +29,7 @@ targets:
       path: Ember/Info.plist
       properties:
         CFBundleDisplayName: Ember
-        CFBundleShortVersionString: "0.6.56"
+        CFBundleShortVersionString: "0.6.57"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIAppFonts: [Selawik-Light.ttf, Selawik-Semilight.ttf, Selawik-Regular.ttf, Selawik-Semibold.ttf, Selawik-Bold.ttf, EmberSerif-Italic.ttf]
@@ -111,3 +112,19 @@ targets:
         CODE_SIGNING_REQUIRED: "NO"
         CODE_SIGN_IDENTITY: ""
         DEAD_CODE_STRIPPING: "YES"
+
+  # The build's own player check on an Apple TV simulator (see .github/workflows/ember-atv-test.yml)
+  EmberUITests:
+    type: bundle.ui-testing
+    platform: tvOS
+    sources:
+      - path: EmberUITests
+    dependencies:
+      - target: Ember
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.lucamedia.ember.uitests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: Ember
+        CODE_SIGNING_ALLOWED: "NO"
+        SWIFT_VERSION: "5.0"
