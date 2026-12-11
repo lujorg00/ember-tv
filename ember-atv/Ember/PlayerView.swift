@@ -163,7 +163,12 @@ final class PlayerModel: ObservableObject, MPVEvents {
     private func tick() {
         guard !done else { return }
         let now = Date()
-        if !started && now.timeIntervalSince(openedAt) > 25 { return fail("wouldn't start") }
+        // 25 s to open the file; once it's open (its length known) and it's still getting going, e.g. finding a
+        // point 1 h 49 in a 60 GB remux, up to 75 s: 25 s was failing good streams when resuming late in big files
+        if !started && now.timeIntervalSince(openedAt) > (dur > 0 ? 75 : 25) {
+            Diag.log("player: no picture after \(Int(now.timeIntervalSince(openedAt)))s (file \(dur > 0 ? "open" : "not open"), cached \(core.string("demuxer-cache-duration") ?? "?")s)")
+            return fail("wouldn't start")
+        }
         if let b = bufferingSince, now.timeIntervalSince(b) > 12 { return fail("kept stalling") }
         if started && !paused && now.timeIntervalSince(lastReport) > 15 { report("playing") }
         if controls && now > controlsUntil && !paused { controls = false }
