@@ -77,9 +77,9 @@ jobs:
                   name = re.sub(r"[^\w ,.-]", "", name).strip().replace(" ", "_")
                   shutil.copy(os.path.join("shots", a["exportedFileName"]), f"named/{name}.png")
           PY2
-          for f in named/*.png; do sips -s format jpeg -s formatOptions 70 -Z 1280 "$f" --out "${f%.png}.jpg" >/dev/null; done
           cp shots/test-log-tail.txt named/ 2>/dev/null || true
-          (cd named && zip -q ../player-screens.zip *.jpg *.txt)
+          ls named
+          (cd named && zip -q ../player-screens.zip *)
           gh release view atv-test >/dev/null 2>&1 || gh release create atv-test --title "Apple TV player test pictures" --notes "From the simulator test (ember-atv-test.yml). Replaced on every run." --prerelease
           gh release upload atv-test player-screens.zip --clobber
       - uses: actions/upload-artifact@v4
