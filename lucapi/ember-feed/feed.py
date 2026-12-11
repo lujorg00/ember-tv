@@ -2106,7 +2106,7 @@ def _score(s, want_res, runtime_min, passthrough, fails, dv=True):
         # players that can't send Dolby Vision to the TV (Apple TV, PC: mpv) only ever show its HDR10 picture, and
         # Dolby Vision files have been the glitchy ones there, so a plain HDR10 copy is preferred; a DV copy still
         # beats SDR
-        score += 40 if dv else 5; why.append("Dolby Vision")
+        score += 40; why.append("Dolby Vision")   # (the HDR10 preference is off again: streams stopped playing after it, Dec 2026)
     elif re.search(r"\bhdr", text, re.I):
         score += 35; why.append("HDR")
     if re.search(r"\batmos\b", text, re.I):
