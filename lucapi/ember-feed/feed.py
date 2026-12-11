@@ -2084,7 +2084,7 @@ def stream_failed(body):
     return {"ok": True, "fingerprint": fp}
 
 
-def _score(s, want_res, runtime_min, passthrough, fails):
+def _score(s, want_res, runtime_min, passthrough, fails, dv=True):
     text = f"{s.get('name', '')}\n{s.get('title') or s.get('description') or ''}\n{(s.get('behaviorHints') or {}).get('filename', '')}"
     why, score = [], 0.0
     if _BAD.search(text):
@@ -2103,7 +2103,10 @@ def _score(s, want_res, runtime_min, passthrough, fails):
     elif re.search(r"⏳|\[(AD|RD|PM|TB|DL)\s*download\]|uncached|\bp2p\b", text, re.I):
         score -= 600; why.append("not cached")
     if re.search(r"\b(dv|dovi|dolby ?vision)\b", text, re.I):
-        score += 40; why.append("Dolby Vision")
+        # players that can't send Dolby Vision to the TV (Apple TV, PC: mpv) only ever show its HDR10 picture, and
+        # Dolby Vision files have been the glitchy ones there, so a plain HDR10 copy is preferred; a DV copy still
+        # beats SDR
+        score += 40 if dv else 5; why.append("Dolby Vision")
     elif re.search(r"\bhdr", text, re.I):
         score += 35; why.append("HDR")
     if re.search(r"\batmos\b", text, re.I):
@@ -2189,7 +2192,7 @@ def _probe(url, timeout=6.0, want_bytes=6 * 1024 * 1024, max_s=2.5, expect=None)
         return {"ok": False, "why": type(e).__name__}
 
 
-def pick(typ, sid, aio, want="4k", runtime_min=None, passthrough=False, probe_top=4):
+def pick(typ, sid, aio, want="4k", runtime_min=None, passthrough=False, dv=True, probe_top=4):
     aio = (aio or CFG.get("aiostreams_url", "")).strip()
     if not aio:
         raise ValueError("no AIOStreams link (pass ?aio= or set aiostreams_url in config.json)")
@@ -2199,7 +2202,7 @@ def pick(typ, sid, aio, want="4k", runtime_min=None, passthrough=False, probe_to
     fails = _failures()
     scored = []
     for i, s in enumerate(streams):
-        sc, why, text, need = _score(s, want_res, runtime_min, passthrough, fails)
+        sc, why, text, need = _score(s, want_res, runtime_min, passthrough, fails, dv)
         sc -= i * 0.5  # keep AIOStreams' own order as the tie-break
         scored.append({"i": i, "score": round(sc, 1), "why": why, "need_mbps": round(need, 1) if need else None, "url": s["url"],
                        "name": s.get("name", ""), "title": s.get("title") or s.get("description") or "",
@@ -4977,7 +4980,7 @@ class Handler(BaseHTTPRequestHandler):
                 g = lambda k, d=None: (q.get(k) or [d])[0]
                 rt = g("runtime")
                 args = (parts[2], urllib.parse.unquote(parts[3]), g("aio"), g("quality", "4k"),
-                        float(rt) if rt else None, g("passthrough") == "1")
+                        float(rt) if rt else None, g("passthrough") == "1", g("dv", "1") != "0")
                 # the same question within 90 seconds gets the same answer (no flip-flopping between tests)
                 self._json(cached("pick:" + "|".join(map(str, args)), 90, lambda: pick(*args)))
             elif path.startswith("/progress/tt") and path[len("/progress/tt"):].isdigit():

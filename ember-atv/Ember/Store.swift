@@ -561,7 +561,7 @@ final class Store: ObservableObject {
     private func pickPath(_ m: Meta, _ season: Int?, _ episode: Int?) -> String {
         let sid = m.isSeries ? "\(m.id):\(season ?? 1):\(episode ?? 1)" : m.id
         let runtime = m.runtimeMinutes.map(String.init) ?? ""
-        return "/pick/\(m.isSeries ? "series" : "movie")/\(API.q(sid))?aio=\(API.q(aio))&quality=4k&runtime=\(runtime)&passthrough=0"
+        return "/pick/\(m.isSeries ? "series" : "movie")/\(API.q(sid))?aio=\(API.q(aio))&quality=4k&runtime=\(runtime)&passthrough=0&dv=0"
     }
 
     /// Every stream for this film or episode, best first (as Ember PC's "Choose stream").
