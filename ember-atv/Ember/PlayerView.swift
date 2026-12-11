@@ -176,11 +176,13 @@ final class PlayerModel: ObservableObject, MPVEvents {
         // once a minute while playing: how smoothly it's going (dropped and late frames), for the log on lucapi
         ticks += 1
         smoothTick()
+        if started && !paused { dropHist.append(dropped()); if dropHist.count > 121 { dropHist.removeFirst() } }
         if started && !paused && ticks % 60 == 0 {
             Diag.log("frames: \(String(format: "%.3f", core.double("container-fps")))fps on a \(String(format: "%.2f", core.double("display-fps")))Hz screen, dropped \(core.int("frame-drop-count")) + \(core.int("decoder-frame-drop-count")) decoding, late \(core.int("vo-delayed-frame-count")), mistimed \(core.int("mistimed-frame-count")), sync \(core.string("video-sync") ?? "?"), a/v \(String(format: "%+.3f", core.double("avsync")))s, sound delay \(Int(audioDelay * 1000))ms")
         }
     }
     private var ticks = 0
+    private var dropHist: [Int] = []
 
     // MARK: smooth picture
     // With HDR output on (the default), HDR goes to the TV as HDR and none of this is needed. Only when it's
@@ -433,9 +435,14 @@ final class PlayerModel: ObservableObject, MPVEvents {
                   "hwdec-current", "container-fps", "display-fps", "estimated-display-fps", "avsync", "video-sync",
                   "audio-codec-name", "audio-params/channel-count", "current-ao", "sid", "aid", "frame-drop-count",
                   "decoder-frame-drop-count", "vo-delayed-frame-count", "mistimed-frame-count",
-                  "demuxer-cache-duration", "cache-buffering-state", "target-colorspace-hint"] {
+                  "demuxer-cache-duration", "cache-buffering-state", "target-colorspace-hint", "override-display-fps",
+                  "vsync-ratio", "vsync-jitter", "display-sync-active", "estimated-vf-fps", "current-vo",
+                  "video-target-params/gamma", "video-target-params/w", "hdr-compute-peak", "swapchain-depth"] {
             st[p] = core.string(p) ?? ""
         }
+        st["screenFps"] = UIScreen.main.maximumFramesPerSecond
+        // frames dropped in each second of the last two minutes: shows whether it's steady or in bursts
+        st["dropsPerSecond"] = zip(dropHist.dropFirst(), dropHist).map { $0 - $1 }.map(String.init).joined(separator: " ")
         Diag.log("report: sent from the player at \(Int(pos))s (focus \(focus))")
         Task {
             try? await Task.sleep(nanoseconds: 800_000_000)   // the log line above reaches lucapi first
@@ -507,7 +514,11 @@ final class PlayerModel: ObservableObject, MPVEvents {
     }
 
     private func matchDisplay() {
-        guard let dm = displayManager, dm.isDisplayCriteriaMatchingEnabled else { Diag.log("tv mode: Match Content is off"); return }
+        guard let dm = displayManager, dm.isDisplayCriteriaMatchingEnabled else {
+            Diag.log("tv mode: Match Content is off")
+            tellScreenRate(0)
+            return
+        }
         let gamma = core.string("video-params/gamma") ?? ""
         let w = core.int("video-params/w"), h = core.int("video-params/h")
         let fps = core.double("container-fps")
@@ -534,8 +545,19 @@ final class PlayerModel: ObservableObject, MPVEvents {
             try? await Task.sleep(nanoseconds: 500_000_000)
             for _ in 0..<50 where dm.isDisplayModeSwitchInProgress { try? await Task.sleep(nanoseconds: 150_000_000) }
             switching = false
+            tellScreenRate(fps)
             core.play()
         }
+    }
+    /// mpv can't read the TV's refresh rate on the Apple TV (display-fps was blank in your report), so it can't
+    /// line frames up with the screen and drops some. Tell it: the TV's current mode, exactly the film's rate when
+    /// Match Frame Rate has switched the TV to it.
+    private func tellScreenRate(_ fps: Double) {
+        let screen = Double(UIScreen.main.maximumFramesPerSecond)
+        let rate = fps > 0 && abs(screen - fps) < 1 ? fps : screen
+        guard rate > 0 else { return }
+        core.set("override-display-fps", String(format: "%.6f", rate))
+        Diag.log("tv mode: screen at \(String(format: "%.3f", rate))Hz (screen says \(Int(screen))), told the player")
     }
 
     private func resetDisplay() { displayManager?.preferredDisplayCriteria = nil }
