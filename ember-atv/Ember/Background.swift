@@ -7,10 +7,10 @@ struct AmbientBackground: View {
     struct Particle { let x, y, r, s, p: Double }
 
     @EnvironmentObject var store: Store
-    @ObservedObject private var scroll = ScrollQuiet.shared
     @State private var mode: Mode = .night
     @State private var parts: [Particle] = []
     @State private var flakes: [Particle] = []     // December: light snow over whichever scene is showing
+    @State private var clock = SceneClock()
 
     var body: some View {
         ZStack {
@@ -18,10 +18,11 @@ struct AmbientBackground: View {
             glow
             // stopped while something's playing: these pages are still there under the player, and drawing them took
             // graphics time from the video (steppy playback)
-            // 15 frames a second: plenty for slow drifting, and half the work while you move around the menus
-            TimelineView(.animation(minimumInterval: 1.0 / 15, paused: store.playing != nil || scroll.moving)) { tl in
+            // 30 frames a second, and kept going while pages scroll: at 15, and stopping during scrolls, the snow
+            // stepped and then leapt ahead (it was placed by the clock, which kept running while it was stopped)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: store.playing != nil)) { tl in
                 Canvas { ctx, size in
-                    let t = tl.date.timeIntervalSinceReferenceDate
+                    let t = clock.time(tl.date)
                     let W = size.width, H = size.height
                     for p in parts {
                         if mode == .day {
@@ -138,6 +139,19 @@ enum Grain {
     }()
 }
 
+
+/// The background's own clock: stands still while the background isn't being drawn (under the player), so it
+/// carries on from where it was instead of everything jumping forward.
+final class SceneClock {
+    private var last: Double = 0
+    private var gaps: Double = 0
+    func time(_ d: Date) -> Double {
+        let now = d.timeIntervalSinceReferenceDate
+        if last > 0, now - last > 0.2 { gaps += now - last - 1.0 / 30 }
+        last = now
+        return now - gaps
+    }
+}
 
 /// While a page scrolls up or down, the moving background holds still, so all the Apple TV's effort goes on the scroll.
 final class ScrollQuiet: ObservableObject {
