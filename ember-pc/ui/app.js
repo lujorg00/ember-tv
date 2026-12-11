@@ -1599,8 +1599,7 @@ async function playBestInner(mm, season, episode, epTitle, start) {
   let res;
   try {
     res = await getJson(`${feed()}/pick/${mm.type}/${encodeURIComponent(id)}?aio=${encodeURIComponent(store.get("aio"))}` +
-      `&quality=${store.get("quality", "4k")}&runtime=${runtime}&passthrough=${store.get("passthrough", "0")}` +
-      (TV ? "" : "&dv=0"), 60000);   // the PC's player shows Dolby Vision as HDR10: prefer plain HDR10 copies
+      `&quality=${store.get("quality", "4k")}&runtime=${runtime}&passthrough=${store.get("passthrough", "0")}`, 60000);
   } catch (e) { clearTimeout(t2); if (gen !== playGen) return; loader.hide(); return toast("Couldn't ask lucapi for the best stream: " + e.message); }
   clearTimeout(t2);
   if (gen !== playGen) return;   // cancelled while it looked
