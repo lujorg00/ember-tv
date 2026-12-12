@@ -2237,7 +2237,7 @@ def pick(typ, sid, aio, want="4k", runtime_min=None, passthrough=False, dv=True,
     ranked = sorted(scored, key=lambda x: (verdict(x), -x["score"]))
     ranked = [x for x in ranked if x["score"] > -1e8]
     print(f"[ember-feed] pick {typ} {sid}: {len(streams)} streams, best: {ranked[0]['filename'] or ranked[0]['title'][:60] if ranked else 'none'}", flush=True)
-    return {"count": len(streams), "ranked": ranked[:12]}
+    return {"count": len(streams), "ranked": ranked[:60]}   # all of them (AIOStreams decides how many; was cut at 12)
 
 
 # ------------------------------------------------------------------ new episodes (Trakt calendar)
