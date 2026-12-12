@@ -2120,13 +2120,15 @@ def _score(s, want_res, runtime_min, passthrough, fails, dv=True):
     elif re.search(r"\b(italian|spanish|french|german|portuguese|russian|hindi|latino)\b", text, re.I) and not re.search(r"\b(multi|dual)\b", text, re.I):
         score -= 120; why.append("not English")
     if re.search(r"\bremux\b", text, re.I):
-        score -= 30  # huge: buffers more easily
+        # the untouched disc (60-80 GB, peaks well over 100 Mbit/s): too much for a 5G line in the evening, and
+        # a good 4K encode looks nearly the same; still chosen when nothing else is there
+        score -= 150; why.append("remux (huge)")
     m = _SIZE.search(text)
     size_gb = (float(m.group(1)) / (1024 if m.group(2).upper().startswith("M") else 1)) if m else None
     need = None
     if size_gb and runtime_min:
         need = size_gb * 8 * 1024 / (runtime_min * 60)  # average Mbit/s the file needs
-        if need > PICK.get("max_mbps", 80):
+        if need > PICK.get("max_mbps", 40):   # average; peaks run about twice this
             score -= 200; why.append(f"very heavy ({need:.0f} Mbit/s)")
     f = fails.get(_fingerprint(text), 0)
     if f:
