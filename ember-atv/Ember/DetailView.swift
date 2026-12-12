@@ -338,7 +338,16 @@ struct StreamPicker: View {
                                             Text(b).font(.ember(17, .bold)).padding(.horizontal, 9).padding(.vertical, 3)
                                                 .background(Theme.accent.opacity(0.85), in: RoundedRectangle(cornerRadius: 6)).foregroundStyle(Theme.ink)
                                         }
-                                        if let mb = r.mbps { Text("\(Int(mb)) Mbit/s").font(.ember(17)).foregroundStyle(Theme.muted) }
+                                        // size, what it needs on average (over 40 Mbit/s buffers on this line in the evening), the speed it tested at
+                                        if let gb = r.sizeGB {
+                                            Text(gb >= 10 ? "\(Int(gb.rounded())) GB" : String(format: "%.1f GB", gb))
+                                                .font(.ember(19, .bold)).foregroundStyle((r.need ?? 0) > 40 ? Color(red: 1, green: 0.45, blue: 0.35) : .white)
+                                        }
+                                        if let n = r.need {
+                                            Text(n > 40 ? "needs \(Int(n)) Mbit/s · may buffer" : "needs \(Int(n)) Mbit/s")
+                                                .font(.ember(17)).foregroundStyle(n > 40 ? Color(red: 1, green: 0.45, blue: 0.35) : Theme.muted)
+                                        }
+                                        if let mb = r.mbps { Text("· tested \(Int(mb))").font(.ember(17)).foregroundStyle(Theme.muted) }
                                         if !r.ok { Text("failed speed test").font(.ember(17)).foregroundStyle(.red.opacity(0.8)) }
                                     }
                                     Text(r.label).font(.ember(21)).lineLimit(2)

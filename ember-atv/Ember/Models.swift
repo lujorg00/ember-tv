@@ -213,6 +213,8 @@ struct Ranked {
     let filename: String
     let mbps: Double?
     let ok: Bool
+    /// what the file averages, by lucapi's sums (its size over the film's length)
+    let need: Double?
 
     init(_ j: JSON) {
         url = j.str("url") ?? ""
@@ -222,6 +224,14 @@ struct Ranked {
         let probe = j["probe"] as? JSON
         mbps = probe?.dbl("mbps")
         ok = probe == nil || probe!.bool("ok")
+        need = j.dbl("need_mbps")
+    }
+    /// The file's size in GB, from the stream's description ("💾 22.4 GB"), if it says.
+    var sizeGB: Double? {
+        guard let m = text.range(of: #"(\d+(?:\.\d+)?)\s?(GB|GiB|MB|MiB)\b"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let s = String(text[m])
+        let n = Double(s.prefix { "0123456789.".contains($0) }) ?? 0
+        return s.uppercased().contains("M") ? n / 1024 : n
     }
     var text: String { "\(name)\n\(title)\n\(filename)" }
     var label: String { String((filename.isEmpty ? (title.components(separatedBy: "\n").first ?? "") : filename).prefix(90)) }
