@@ -442,7 +442,7 @@ final class PlayerModel: ObservableObject, MPVEvents {
                   "decoder-frame-drop-count", "vo-delayed-frame-count", "mistimed-frame-count",
                   "demuxer-cache-duration", "cache-buffering-state", "target-colorspace-hint", "override-display-fps",
                   "vsync-ratio", "vsync-jitter", "display-sync-active", "estimated-vf-fps", "current-vo",
-                  "video-target-params/gamma", "video-target-params/w", "hdr-compute-peak", "swapchain-depth", "cache-speed", "demuxer-cache-state/raw-input-rate", "video-bitrate", "audio-bitrate", "paused-for-cache"] {
+                  "video-target-params/gamma", "video-target-params/w", "video-target-params/primaries", "video-target-params/sig-peak", "video-target-params/max-luma", "video-params/primaries", "video-params/sig-peak", "video-params/max-luma", "video-params/max-cll", "video-params/max-fall", "video-params/min-luma", "video-params/colormatrix", "video-params/colorlevels", "tone-mapping", "target-peak", "target-trc", "target-prim", "hdr-compute-peak", "swapchain-depth", "cache-speed", "demuxer-cache-state/raw-input-rate", "video-bitrate", "audio-bitrate", "paused-for-cache"] {
             st[p] = core.string(p) ?? ""
         }
         st["screenFps"] = UIScreen.main.maximumFramesPerSecond
