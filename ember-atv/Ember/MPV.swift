@@ -92,8 +92,18 @@ final class MPVCore {
         opt("background-color", "#000000")
         // only for HDR streams (it can't be changed once playing; SDR ones don't need it)
         opt("target-colorspace-hint", hdr ? "yes" : "no")
-        opt("tone-mapping", "bt.2446a")
-        opt("hdr-contrast-recovery", "0.30")
+        if hdr {
+            // HDR to the TV: films mastered brighter than the TV can go (Harry Potter's 4K masters are 4000-nit)
+            // are brought down to 1000 nits here, smoothly. The Apple TV doesn't pass the film's brightness data
+            // on to the TV the way Windows does, so the LG was guessing and clipping everything above its limit:
+            // blown-out whites. Films mastered at 1000 nits or less (most) are untouched.
+            opt("target-peak", "1000")
+            opt("tone-mapping", "spline")
+            opt("hdr-contrast-recovery", "0")
+        } else {
+            opt("tone-mapping", "bt.2446a")
+            opt("hdr-contrast-recovery", "0.30")
+        }
         // English audio and subtitles first, as on the PC; forced subtitles (foreign bits) still show
         opt("alang", "en,eng")
         opt("slang", "en,eng")
