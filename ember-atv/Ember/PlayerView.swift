@@ -135,6 +135,7 @@ final class PlayerModel: ObservableObject, MPVEvents {
             if session?.trailer != true { intro = true; introUntil = Date().addingTimeInterval(13) }
             matchDisplay()
             setupTracks()
+            limitBrightMaster()
         }
         started = true
         stayAwake(!paused && !done)
@@ -559,6 +560,16 @@ final class PlayerModel: ObservableObject, MPVEvents {
             core.play()
         }
     }
+    /// Films mastered brighter than the TV (Harry Potter's 4K masters: 4000 nits) blew out the whites: the Apple TV
+    /// doesn't pass the film's brightness data to the TV, so the LG clipped everything over its limit. For those
+    /// only, the player brings them down to 1000 nits itself; everything else goes to the TV untouched.
+    private func limitBrightMaster() {
+        guard core.string("video-target-params/gamma") == "pq" else { return }   // TV in HDR (else mpv tone-maps anyway)
+        let peak = core.double("video-params/max-luma")
+        Diag.log("hdr: film mastered to \(Int(peak)) nits\(peak > 1100 ? ", brought down to 1000" : "")")
+        if peak > 1100 { core.set("target-peak", "1000") }
+    }
+
     /// mpv can't read the TV's refresh rate on the Apple TV (display-fps was blank in your report), so it can't
     /// line frames up with the screen and drops some. Tell it: the TV's current mode, exactly the film's rate when
     /// Match Frame Rate has switched the TV to it.

@@ -93,12 +93,11 @@ final class MPVCore {
         // only for HDR streams (it can't be changed once playing; SDR ones don't need it)
         opt("target-colorspace-hint", hdr ? "yes" : "no")
         if hdr {
-            // HDR to the TV: films mastered brighter than the TV can go (Harry Potter's 4K masters are 4000-nit)
-            // are brought down to 1000 nits here, smoothly. The Apple TV doesn't pass the film's brightness data
-            // on to the TV the way Windows does, so the LG was guessing and clipping everything above its limit:
-            // blown-out whites. Films mastered at 1000 nits or less (most) are untouched.
-            opt("target-peak", "1000")
+            // HDR to the TV, untouched. Only films mastered brighter than 1000 nits get brought down (see
+            // limitBrightMaster in the player), with the film's own brightness data, not measured frame by frame:
+            // measuring every 4K frame (with target-peak set for every film) dropped Harry Potter to ~6 frames a second
             opt("tone-mapping", "spline")
+            opt("hdr-compute-peak", "no")
             opt("hdr-contrast-recovery", "0")
         } else {
             opt("tone-mapping", "bt.2446a")
