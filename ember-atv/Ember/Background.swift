@@ -8,60 +8,17 @@ struct AmbientBackground: View {
 
     @EnvironmentObject var store: Store
     @State private var mode: Mode = .night
-    @State private var parts: [Particle] = []
-    @State private var flakes: [Particle] = []     // December: light snow over whichever scene is showing
-    @State private var clock = SceneClock()
+    @State private var snow = false     // December: light snow over whichever scene is showing
+    @State private var started = false
 
     var body: some View {
         ZStack {
             Theme.bg
             glow
-            // stopped while something's playing: these pages are still there under the player, and drawing them took
-            // graphics time from the video (steppy playback)
-            // 30 frames a second, and kept going while pages scroll: at 15, and stopping during scrolls, the snow
-            // stepped and then leapt ahead (it was placed by the clock, which kept running while it was stopped)
-            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: store.playing != nil)) { tl in
-                Canvas { ctx, size in
-                    let t = clock.time(tl.date)
-                    let W = size.width, H = size.height
-                    for p in parts {
-                        if mode == .day {
-                            // motes of dust drifting slowly down through the light at the top right
-                            let life = (t * (0.012 + p.s * 0.014) + p.p).truncatingRemainder(dividingBy: 1)
-                            let x = (0.55 + p.x * 0.45) * W + sin(t * 0.3 + p.p) * 20 - life * W * 0.08
-                            let y = (p.y * 0.25 + life * 0.6) * H
-                            let d = 2 + p.r * 2.8, a = sin(life * .pi) * 0.6
-                            // softened, so each mote glows a little with no hard edge
-                            ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: d, height: d)),
-                                     with: .color(Color(red: 1, green: 0.93, blue: 0.78).opacity(a)))
-                        } else if mode == .night {
-                            let a = 0.25 + 0.55 * (0.5 + 0.5 * sin(t * (0.4 + p.s) + p.p))
-                            let d = 1.6 + p.r * 2.2
-                            ctx.fill(Path(ellipseIn: CGRect(x: p.x * W, y: p.y * H * 0.7, width: d, height: d)),
-                                     with: .color(Color(red: 0.91, green: 0.93, blue: 1).opacity(a * 0.8)))
-                        } else {
-                            // embers drifting up from the bottom left, swaying, fading as they rise
-                            let life = (t * (0.025 + p.s * 0.035) + p.p).truncatingRemainder(dividingBy: 1)
-                            let x = p.x * 0.45 * W + sin(t * 0.6 + p.p * 6.28) * 24 + life * W * 0.16
-                            let y = H - life * H * 0.9
-                            let d = 2.4 + p.r * 4
-                            ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: d, height: d)),
-                                     with: .color(Color(red: 1, green: (150 + p.r * 60) / 255, blue: 70 / 255).opacity((1 - life) * 0.6)))
-                        }
-                    }
-                    // snow: slow, soft flakes drifting and swaying, the bigger (nearer) ones a little quicker
-                    let tint = mode == .evening ? Color(red: 1, green: 0.89, blue: 0.79)
-                        : mode == .day ? Color(red: 1, green: 0.97, blue: 0.92) : Color(red: 0.91, green: 0.93, blue: 1)
-                    for p in flakes {
-                        let near = 0.4 + p.r * 0.6
-                        let y = (p.y + t * (0.012 + p.s * 0.016) * near).truncatingRemainder(dividingBy: 1) * (H + 20) - 10
-                        let drift = p.x * W + sin(t * (0.25 + p.s * 0.3) + p.p) * 30 * near + t * 6 * near
-                        let x = drift.truncatingRemainder(dividingBy: W + 20) - 10
-                        let d = 2.4 + near * 4.2
-                        ctx.fill(Path(ellipseIn: CGRect(x: x, y: y, width: d, height: d)), with: .color(tint.opacity(0.2 + 0.45 * near)))
-                    }
-                }
-            }
+            // Snow, stars, embers and motes are run by Core Animation, on the graphics side, not redrawn by the app
+            // 30 times a second: they keep moving smoothly however busy the app is (they froze and then leapt
+            // ahead whenever a row change kept the app busy), and cost the app nothing. Stopped under the player.
+            SkyParticles(mode: mode, snow: snow, paused: store.playing != nil)
         }
         .ignoresSafeArea()
         .allowsHitTesting(false)
@@ -79,12 +36,10 @@ struct AmbientBackground: View {
                 let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
                 let m = (c.hour ?? 0) * 60 + (c.minute ?? 0)
                 let now: Mode = m < rise + 20 || m > set + 45 ? .night : m > set - 75 ? .evening : .day
-                if now != mode || parts.isEmpty {
+                if now != mode || !started {
                     mode = now
-                    let n = now == .night ? 90 : now == .evening ? 34 : 36
-                    parts = (0..<n).map { _ in Particle(x: .random(in: 0...1), y: .random(in: 0...1), r: .random(in: 0...1), s: .random(in: 0...1), p: .random(in: 0...6.28)) }
-                    let december = Calendar.current.component(.month, from: Date()) == 12
-                    flakes = december ? (0..<80).map { _ in Particle(x: .random(in: 0...1), y: .random(in: 0...1), r: .random(in: 0...1), s: .random(in: 0...1), p: .random(in: 0...6.28)) } : []
+                    started = true
+                    snow = Calendar.current.component(.month, from: Date()) == 12
                 }
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
             }
@@ -139,6 +94,149 @@ enum Grain {
     }()
 }
 
+
+/// The moving part of the sky, as Core Animation layers.
+struct SkyParticles: UIViewRepresentable {
+    let mode: AmbientBackground.Mode
+    let snow: Bool
+    let paused: Bool
+
+    func makeUIView(context: Context) -> SkyView { SkyView() }
+    func updateUIView(_ v: SkyView, context: Context) { v.set(mode: mode, snow: snow, paused: paused) }
+
+    final class SkyView: UIView {
+        private var mode: AmbientBackground.Mode?
+        private var snow = false
+        private let scene = CAEmitterLayer()
+        private let flakes = CAEmitterLayer()
+        private var stars: [CALayer] = []
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            layer.addSublayer(scene)
+            layer.addSublayer(flakes)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        /// a soft round dot, white, tinted by each cell's colour
+        private static let dot: CGImage? = {
+            let n = 32
+            let r = UIGraphicsImageRenderer(size: CGSize(width: n, height: n))
+            return r.image { c in
+                let colors = [UIColor(white: 1, alpha: 1).cgColor, UIColor(white: 1, alpha: 0.55).cgColor, UIColor(white: 1, alpha: 0).cgColor] as CFArray
+                let g = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.45, 1])!
+                c.cgContext.drawRadialGradient(g, startCenter: CGPoint(x: n / 2, y: n / 2), startRadius: 0,
+                                               endCenter: CGPoint(x: n / 2, y: n / 2), endRadius: CGFloat(n) / 2, options: [])
+            }.cgImage
+        }()
+
+        private func cell(_ color: UIColor, rate: Float, life: Float, v: CGFloat, vr: CGFloat, angle: CGFloat, range: CGFloat,
+                          scale: CGFloat, scaleRange: CGFloat, alphaSpeed: Float = 0, xAcc: CGFloat = 0, yAcc: CGFloat = 0) -> CAEmitterCell {
+            let c = CAEmitterCell()
+            c.contents = Self.dot
+            c.color = color.cgColor
+            c.birthRate = rate
+            c.lifetime = life
+            c.velocity = v
+            c.velocityRange = vr
+            c.emissionLongitude = angle
+            c.emissionRange = range
+            c.scale = scale
+            c.scaleRange = scaleRange
+            c.alphaSpeed = alphaSpeed
+            c.alphaRange = 0.3
+            c.xAcceleration = xAcc
+            c.yAcceleration = yAcc
+            return c
+        }
+
+        func set(mode m: AmbientBackground.Mode, snow sn: Bool, paused: Bool) {
+            isHidden = paused
+            layer.speed = paused ? 0 : 1
+            guard m != mode || sn != snow else { return }
+            mode = m
+            snow = sn
+            build()
+        }
+
+        private var builtSize: CGSize = .zero
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if bounds.size != builtSize { build() }   // only when the size really changes (rebuilding restarts them)
+        }
+
+        private func build() {
+            guard let m = mode, bounds.width > 0 else { return }
+            let W = bounds.width, H = bounds.height
+            builtSize = bounds.size
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            scene.frame = bounds
+            flakes.frame = bounds
+            stars.forEach { $0.removeFromSuperlayer() }
+            stars = []
+            scene.emitterCells = nil
+            switch m {
+            case .day:
+                // motes of dust drifting slowly down through the light at the top right
+                scene.emitterShape = .rectangle
+                scene.emitterPosition = CGPoint(x: W * 0.78, y: H * 0.18)
+                scene.emitterSize = CGSize(width: W * 0.45, height: H * 0.3)
+                scene.emitterCells = [cell(UIColor(red: 1, green: 0.93, blue: 0.78, alpha: 0.55), rate: 3, life: 12, v: 14, vr: 8,
+                                           angle: .pi * 0.6, range: 0.5, scale: 0.13, scaleRange: 0.05, alphaSpeed: -0.04)]
+            case .evening:
+                // embers drifting up from the bottom left, fading as they rise
+                scene.emitterShape = .line
+                scene.emitterPosition = CGPoint(x: W * 0.22, y: H + 10)
+                scene.emitterSize = CGSize(width: W * 0.45, height: 1)
+                scene.emitterCells = [cell(UIColor(red: 1, green: 0.66, blue: 0.27, alpha: 0.65), rate: 2.4, life: 14, v: 70, vr: 30,
+                                           angle: -.pi / 2, range: 0.35, scale: 0.17, scaleRange: 0.08, alphaSpeed: -0.045, xAcc: 4)]
+            case .night:
+                // twinkling stars across the top of the sky
+                for _ in 0..<90 {
+                    let d = CGFloat.random(in: 1.6...3.8)
+                    let s = CALayer()
+                    s.frame = CGRect(x: .random(in: 0...W), y: .random(in: 0...(H * 0.7)), width: d, height: d)
+                    s.cornerRadius = d / 2
+                    s.backgroundColor = UIColor(red: 0.91, green: 0.93, blue: 1, alpha: 1).cgColor
+                    s.opacity = 0.2
+                    let a = CABasicAnimation(keyPath: "opacity")
+                    a.fromValue = 0.2
+                    a.toValue = Float.random(in: 0.5...0.8)
+                    a.duration = .random(in: 2...6)
+                    a.autoreverses = true
+                    a.repeatCount = .infinity
+                    a.timeOffset = .random(in: 0...6)
+                    a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    s.add(a, forKey: "twinkle")
+                    layer.insertSublayer(s, below: flakes)
+                    stars.append(s)
+                }
+            }
+            // snow: slow, soft flakes drifting down and a little to the right, nearer (bigger) ones quicker
+            if snow {
+                let tint = m == .evening ? UIColor(red: 1, green: 0.89, blue: 0.79, alpha: 0.6)
+                    : m == .day ? UIColor(red: 1, green: 0.97, blue: 0.92, alpha: 0.6) : UIColor(red: 0.91, green: 0.93, blue: 1, alpha: 0.6)
+                flakes.emitterShape = .line
+                flakes.emitterPosition = CGPoint(x: W / 2, y: -20)
+                flakes.emitterSize = CGSize(width: W * 1.2, height: 1)
+                let far = cell(tint.withAlphaComponent(0.35), rate: 2.2, life: Float(H / 18) + 10, v: 18, vr: 5, angle: .pi / 2, range: 0.25,
+                               scale: 0.12, scaleRange: 0.03, xAcc: 1.5)
+                let near = cell(tint, rate: 1.1, life: Float(H / 30) + 6, v: 30, vr: 8, angle: .pi / 2, range: 0.3,
+                                scale: 0.2, scaleRange: 0.05, xAcc: 3)
+                flakes.emitterCells = [far, near]
+            } else {
+                flakes.emitterCells = nil
+            }
+            // start full: as if they'd been falling for a minute already, not empty and filling up
+            scene.beginTime = CACurrentMediaTime() - 60
+            flakes.beginTime = CACurrentMediaTime() - 90
+            CATransaction.commit()
+        }
+    }
+}
 
 /// The background's own clock: stands still while the background isn't being drawn (under the player), so it
 /// carries on from where it was instead of everything jumping forward.
