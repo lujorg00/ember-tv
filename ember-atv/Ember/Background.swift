@@ -192,7 +192,7 @@ struct SkyParticles: UIViewRepresentable {
                 scene.emitterPosition = CGPoint(x: W * 0.22, y: H + 10)
                 scene.emitterSize = CGSize(width: W * 0.45, height: 1)
                 scene.emitterCells = [cell(UIColor(red: 1, green: 0.66, blue: 0.27, alpha: 0.65), rate: 2.4, life: 14, v: 70, vr: 30,
-                                           angle: -.pi / 2, range: 0.35, scale: 0.17, scaleRange: 0.08, alphaSpeed: -0.045, xAcc: 4)]
+                                           angle: -.pi / 2 + 0.3, range: 0.25, scale: 0.17, scaleRange: 0.08, alphaSpeed: -0.045)]
             case .night:
                 // twinkling stars across the top of the sky
                 for _ in 0..<90 {
@@ -222,10 +222,12 @@ struct SkyParticles: UIViewRepresentable {
                 flakes.emitterShape = .line
                 flakes.emitterPosition = CGPoint(x: W / 2, y: -20)
                 flakes.emitterSize = CGSize(width: W * 1.2, height: 1)
-                let far = cell(tint.withAlphaComponent(0.35), rate: 2.2, life: Float(H / 18) + 10, v: 18, vr: 5, angle: .pi / 2, range: 0.25,
-                               scale: 0.12, scaleRange: 0.03, xAcc: 1.5)
-                let near = cell(tint, rate: 1.1, life: Float(H / 30) + 6, v: 30, vr: 8, angle: .pi / 2, range: 0.3,
-                                scale: 0.2, scaleRange: 0.05, xAcc: 3)
+                // a steady slant, not a push to the side: the push kept building over a flake's minute-long fall, so
+                // they ended up streaking sideways
+                let far = cell(tint.withAlphaComponent(0.35), rate: 2.2, life: Float(H / 18) + 10, v: 20, vr: 5, angle: .pi / 2 - 0.12, range: 0.08,
+                               scale: 0.12, scaleRange: 0.03)
+                let near = cell(tint, rate: 1.1, life: Float(H / 32) + 6, v: 34, vr: 8, angle: .pi / 2 - 0.15, range: 0.1,
+                                scale: 0.2, scaleRange: 0.05)
                 flakes.emitterCells = [far, near]
             } else {
                 flakes.emitterCells = nil
