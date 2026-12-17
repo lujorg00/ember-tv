@@ -563,11 +563,26 @@ final class PlayerModel: ObservableObject, MPVEvents {
     /// Films mastered brighter than the TV (Harry Potter's 4K masters: 4000 nits) blew out the whites: the Apple TV
     /// doesn't pass the film's brightness data to the TV, so the LG clipped everything over its limit. For those
     /// only, the player brings them down to 1000 nits itself; everything else goes to the TV untouched.
+    @Published var filmPeak: Double = 0      // nits the film is mastered to (0: not HDR to the TV)
+    @Published var highlightLimit = UserDefaults.standard.integer(forKey: "hdrLimit")   // 0: automatic (1000)
     private func limitBrightMaster() {
         guard core.string("video-target-params/gamma") == "pq" else { return }   // TV in HDR (else mpv tone-maps anyway)
-        let peak = core.double("video-params/max-luma")
-        Diag.log("hdr: film mastered to \(Int(peak)) nits\(peak > 1100 ? ", brought down to 1000" : "")")
-        if peak > 1100 { core.set("target-peak", "1000") }
+        filmPeak = core.double("video-params/max-luma")
+        applyHighlights()
+    }
+    /// How bright the brightest parts may go, chosen in the Audio & picture menu and kept on this Apple TV: lower
+    /// keeps more detail in the very brightest things (faces in glowing ghosts) if the TV is still clipping them.
+    func setHighlights(_ nits: Int) {
+        highlightLimit = nits
+        UserDefaults.standard.set(nits, forKey: "hdrLimit")
+        applyHighlights()
+    }
+    private func applyHighlights() {
+        guard filmPeak > 0 else { return }
+        let limit = Double(highlightLimit == 0 ? 1000 : highlightLimit)
+        let on = filmPeak > limit * 1.1
+        core.set("target-peak", on ? String(Int(limit)) : "auto")
+        Diag.log("hdr: film mastered to \(Int(filmPeak)) nits, \(on ? "brought down to \(Int(limit))" : "sent as it is")")
     }
 
     /// mpv can't read the TV's refresh rate on the Apple TV (display-fps was blank in your report), so it can't
@@ -878,7 +893,7 @@ struct PlayerScreen: View {
                 Button("Timing: reset (now \(String(format: "%+.1f", model.subDelay)) s)") { model.nudgeSubs(0); reopenSubs() }
             }
         }
-        .confirmationDialog("Audio", isPresented: $showAudio) {
+        .confirmationDialog("Audio and picture", isPresented: $showAudio) {
             ForEach(model.tracks.filter { $0.type == "audio" }) { t in
                 Button((t.selected ? "✓ " : "") + t.label) { model.selectAudio(t) }
             }
@@ -887,6 +902,15 @@ struct PlayerScreen: View {
             Button("Sound sync: sound later (+40 ms)") { model.nudgeAudio(0.04); reopenAudio() }
             if model.audioDelay != 0 {
                 Button("Sound sync: reset (now \(Int(model.audioDelay * 1000)) ms)") { model.nudgeAudio(0); reopenAudio() }
+            }
+            // HDR films: how bright the brightest parts go (lower keeps detail in them if they look like white blobs)
+            if model.filmPeak > 0 {
+                ForEach([0, 800, 600, 400], id: \.self) { n in
+                    let on = model.highlightLimit == n
+                    Button((on ? "✓ " : "") + "Bright highlights: " + (n == 0 ? "automatic (up to 1000 nits)" : "up to \(n) nits")) {
+                        model.setHighlights(n); reopenAudio()
+                    }
+                }
             }
         }
     }
