@@ -4713,6 +4713,275 @@ def browse_list(kind, tid, typ="movie", page=1):
 # ------------------------------------------------------------------ HTTP
 
 
+
+# ------------------------------------------------------------------ Live TV (an Xtream Codes provider)
+# The channel list and the TV guide come from your provider (set up with lucapi/iptv-setup.sh: the login is kept only
+# in config.json on the Pi). The Pi keeps them in iptv.db, rebuilt every 6 hours, so the TVs get small, ready answers
+# however many thousands of channels there are. Now & next for the channels on screen comes fresh from the provider.
+IPTV_DB = HERE / "iptv.db"
+IPTV_FAV = HERE / "iptv-favourites.json"
+_iptv_lock = threading.Lock()
+_iptv_state = {"refreshed": 0, "channels": 0, "programmes": 0, "error": "", "busy": False}
+
+
+def _xt():
+    x = CFG.get("xtream") or {}
+    return x if x.get("server") and x.get("user") and x.get("pass") else None
+
+
+def _xt_api(action="", **params):
+    x = _xt()
+    q = {"username": x["user"], "password": x["pass"]}
+    if action:
+        q["action"] = action
+    q.update({k: v for k, v in params.items() if v is not None})
+    return json.loads(http_get(x["server"].rstrip("/") + "/player_api.php?" + urllib.parse.urlencode(q), timeout=60))
+
+
+def _iptv_conn(path=None):
+    c = sqlite3.connect(str(path or IPTV_DB), timeout=30, check_same_thread=False)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def _xmltv_time(s):
+    # "20261230200000 +0000" (the offset may be missing: then it's UTC)
+    s = (s or "").strip()
+    try:
+        dt = datetime.strptime(s[:14], "%Y%m%d%H%M%S")
+        off = s[14:].strip()
+        secs = 0
+        if off and off[0] in "+-" and len(off) >= 5:
+            secs = (int(off[1:3]) * 3600 + int(off[3:5]) * 60) * (1 if off[0] == "+" else -1)
+        return int(dt.replace(tzinfo=ZoneInfo("UTC")).timestamp()) - secs + int((CFG.get("xtream") or {}).get("epg_shift_min", 0)) * 60
+    except Exception:
+        return 0
+
+
+def iptv_refresh():
+    """Downloads the provider's channels and guide into a new iptv.db, then swaps it in."""
+    if not _xt() or _iptv_state["busy"]:
+        return
+    _iptv_state["busy"] = True
+    tmp = HERE / "iptv.tmp.db"
+    try:
+        t0 = time.time()
+        cats = _xt_api("get_live_categories") or []
+        streams = _xt_api("get_live_streams") or []
+        if tmp.exists():
+            tmp.unlink()
+        c = _iptv_conn(tmp)
+        c.executescript("""
+            CREATE TABLE cats(id TEXT PRIMARY KEY, name TEXT, pos INTEGER);
+            CREATE TABLE channels(id INTEGER PRIMARY KEY, num INTEGER, name TEXT, name_l TEXT, cat TEXT, logo TEXT,
+                                  epg TEXT, archive INTEGER, archive_days INTEGER);
+            CREATE TABLE progs(ch INTEGER, s INTEGER, e INTEGER, t TEXT, t_l TEXT, d TEXT);
+        """)
+        c.executemany("INSERT OR REPLACE INTO cats VALUES (?,?,?)",
+                      [(str(k.get("category_id")), k.get("category_name") or "", i) for i, k in enumerate(cats)])
+        rows, by_epg = [], {}
+        for s in streams:
+            sid = int(s.get("stream_id") or 0)
+            if not sid:
+                continue
+            name = (s.get("name") or "").strip()
+            epg = (s.get("epg_channel_id") or "").strip()
+            rows.append((sid, int(s.get("num") or 0), name, name.lower(), str(s.get("category_id") or ""),
+                         s.get("stream_icon") or "", epg, int(s.get("tv_archive") or 0), int(s.get("tv_archive_duration") or 0)))
+            if epg:
+                by_epg.setdefault(epg, []).append(sid)
+        c.executemany("INSERT OR REPLACE INTO channels VALUES (?,?,?,?,?,?,?,?,?)", rows)
+        c.commit()
+        # the guide: one big XMLTV file, read as it downloads (it can be hundreds of MB), keeping 4 days
+        import xml.etree.ElementTree as ET
+        x = _xt()
+        url = x["server"].rstrip("/") + "/xmltv.php?" + urllib.parse.urlencode({"username": x["user"], "password": x["pass"]})
+        now = time.time()
+        lo, hi = now - 6 * 3600, now + 4 * 86400
+        batch, n = [], 0
+        req = urllib.request.Request(url, headers={"User-Agent": "ember-feed"})
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            src = resp
+            if url.endswith(".gz") or resp.headers.get("Content-Encoding") == "gzip":
+                import gzip
+                src = gzip.GzipFile(fileobj=resp)
+            for ev, el in ET.iterparse(src, events=("end",)):
+                if el.tag == "programme":
+                    ids = by_epg.get(el.get("channel") or "")
+                    if ids:
+                        s, e = _xmltv_time(el.get("start")), _xmltv_time(el.get("stop"))
+                        if e > lo and s < hi:
+                            t = (el.findtext("title") or "").strip()
+                            d = (el.findtext("desc") or "").strip()[:600]
+                            for sid in ids:
+                                batch.append((sid, s, e, t, t.lower(), d))
+                            if len(batch) > 5000:
+                                c.executemany("INSERT INTO progs VALUES (?,?,?,?,?,?)", batch)
+                                n += len(batch)
+                                batch = []
+                    el.clear()
+                elif el.tag == "channel":
+                    el.clear()
+        if batch:
+            c.executemany("INSERT INTO progs VALUES (?,?,?,?,?,?)", batch)
+            n += len(batch)
+        c.executescript("CREATE INDEX progs_ch ON progs(ch, s); CREATE INDEX progs_s ON progs(s);")
+        c.commit()
+        c.close()
+        with _iptv_lock:
+            os.replace(tmp, IPTV_DB)
+        _iptv_state.update(refreshed=int(time.time()), channels=len(rows), programmes=n, error="")
+        print(f"[ember-feed] live tv: {len(rows)} channels, {n} programmes ({int(time.time() - t0)}s)", flush=True)
+    except Exception as e:
+        _iptv_state["error"] = str(e)[:200].replace((_xt() or {}).get("pass", "\x00") or "\x00", "***")
+        print(f"[ember-feed] live tv refresh failed: {_iptv_state['error']}", flush=True)
+    finally:
+        _iptv_state["busy"] = False
+
+
+def _iptv_loop():
+    time.sleep(30)
+    while True:
+        if _xt():
+            iptv_refresh()
+        time.sleep(6 * 3600)
+
+
+def _iptv_db():
+    if not IPTV_DB.exists():
+        raise RuntimeError("Live TV isn't set up yet (lucapi/iptv-setup.sh), or its first download is still running")
+    return _iptv_conn()
+
+
+def _iptv_favs():
+    try:
+        return [int(i) for i in json.loads(IPTV_FAV.read_text())]
+    except Exception:
+        return []
+
+
+def iptv_fav_toggle(sid):
+    f = _iptv_favs()
+    f = [i for i in f if i != sid] if sid in f else f + [sid]
+    IPTV_FAV.write_text(json.dumps(f))
+    return {"favourites": f}
+
+
+def _ch(r):
+    return {"id": r["id"], "num": r["num"], "name": r["name"], "logo": r["logo"], "archive": r["archive_days"] if r["archive"] else 0}
+
+
+def iptv_groups():
+    with _iptv_lock:
+        c = _iptv_db()
+        rows = c.execute("SELECT cats.id, cats.name, COUNT(channels.id) n FROM cats JOIN channels ON channels.cat = cats.id "
+                         "GROUP BY cats.id ORDER BY cats.pos").fetchall()
+        total = c.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
+        c.close()
+    hidden = set((CFG.get("xtream") or {}).get("hidden_groups") or [])
+    return {"total": total, "favourites": len(_iptv_favs()),
+            "groups": [{"id": r["id"], "name": r["name"], "count": r["n"]} for r in rows if r["id"] not in hidden],
+            "refreshed": _iptv_state["refreshed"], "error": _iptv_state["error"]}
+
+
+def iptv_guide(group="all", offset=0, limit=40, frm=None, hours=3):
+    """A page of the guide: channels (a group, favourites or all, in the provider's order) and their programmes."""
+    frm = int(frm or time.time() - 1800)
+    to = frm + int(hours * 3600)
+    with _iptv_lock:
+        c = _iptv_db()
+        if group == "fav":
+            favs = _iptv_favs()
+            chs = [r for r in c.execute(f"SELECT * FROM channels WHERE id IN ({','.join('?' * len(favs)) or 'NULL'})", favs)]
+            order = {sid: i for i, sid in enumerate(favs)}
+            chs.sort(key=lambda r: order.get(r["id"], 0))
+            total = len(chs)
+            chs = chs[offset:offset + limit]
+        else:
+            where, args = ("WHERE cat = ?", [group]) if group != "all" else ("", [])
+            total = c.execute(f"SELECT COUNT(*) FROM channels {where}", args).fetchone()[0]
+            chs = c.execute(f"SELECT * FROM channels {where} ORDER BY num, name LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+        ids = [r["id"] for r in chs]
+        progs = {}
+        if ids:
+            for p in c.execute(f"SELECT ch, s, e, t FROM progs WHERE ch IN ({','.join('?' * len(ids))}) AND e > ? AND s < ? ORDER BY s",
+                               ids + [frm, to]):
+                progs.setdefault(str(p["ch"]), []).append({"s": p["s"], "e": p["e"], "t": p["t"]})
+        c.close()
+    return {"total": total, "offset": offset, "from": frm, "to": to, "channels": [_ch(r) for r in chs], "progs": progs}
+
+
+def iptv_prog(ch, at):
+    with _iptv_lock:
+        c = _iptv_db()
+        p = c.execute("SELECT * FROM progs WHERE ch = ? AND s <= ? AND e > ? LIMIT 1", (ch, at, at)).fetchone()
+        r = c.execute("SELECT * FROM channels WHERE id = ?", (ch,)).fetchone()
+        c.close()
+    return {"channel": _ch(r) if r else None,
+            "prog": {"s": p["s"], "e": p["e"], "t": p["t"], "d": p["d"]} if p else None}
+
+
+def iptv_search(q):
+    q = (q or "").strip().lower()
+    if len(q) < 2:
+        return {"channels": [], "progs": []}
+    now = int(time.time())
+    with _iptv_lock:
+        c = _iptv_db()
+        chans = []
+        if q.isdigit():
+            chans = c.execute("SELECT * FROM channels WHERE num = ? LIMIT 5", (int(q),)).fetchall()
+        chans += c.execute("SELECT * FROM channels WHERE name_l LIKE ? ORDER BY (name_l LIKE ?) DESC, num LIMIT 30",
+                           (f"%{q}%", f"{q}%")).fetchall()
+        progs = c.execute("SELECT progs.ch, progs.s, progs.e, progs.t, channels.num, channels.name FROM progs "
+                          "JOIN channels ON channels.id = progs.ch WHERE progs.t_l LIKE ? AND progs.e > ? "
+                          "ORDER BY (progs.s <= ?) DESC, progs.s LIMIT 60", (f"%{q}%", now, now)).fetchall()
+        c.close()
+    seen, out = set(), []
+    for r in chans:
+        if r["id"] not in seen:
+            seen.add(r["id"])
+            out.append(_ch(r))
+    return {"channels": out[:30],
+            "progs": [{"ch": p["ch"], "num": p["num"], "name": p["name"], "s": p["s"], "e": p["e"], "t": p["t"], "now": p["s"] <= now} for p in progs]}
+
+
+def iptv_nownext(ids):
+    """Now and next, fresh from the provider (it tracks late changes better than the big guide file)."""
+    import base64 as b64
+    out = {}
+
+    def one(sid):
+        try:
+            j = cached(f"xt-short:{sid}", 120, lambda: _xt_api("get_short_epg", stream_id=sid, limit=2))
+            items = []
+            for it in (j.get("epg_listings") or [])[:2]:
+                def dec(v):
+                    try:
+                        return b64.b64decode(v).decode("utf-8", "replace")
+                    except Exception:
+                        return v or ""
+                items.append({"s": int(it.get("start_timestamp") or 0), "e": int(it.get("stop_timestamp") or 0),
+                              "t": dec(it.get("title")), "d": dec(it.get("description"))[:400]})
+            out[str(sid)] = items
+        except Exception:
+            out[str(sid)] = []
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+        list(ex.map(one, ids[:40]))
+    return out
+
+
+def iptv_play(sid, start=None, minutes=None):
+    """The stream's address (it carries your provider login, so it's only handed to Ember, never logged)."""
+    x = _xt()
+    base = x["server"].rstrip("/")
+    u, p = urllib.parse.quote(x["user"]), urllib.parse.quote(x["pass"])
+    if start:   # catch-up: from a programme's start, on channels that keep recordings
+        t = datetime.fromtimestamp(int(start), TZ).strftime("%Y-%m-%d:%H-%M")
+        return {"url": f"{base}/timeshift/{u}/{p}/{int(minutes or 120)}/{t}/{sid}.ts"}
+    return {"url": f"{base}/live/{u}/{p}/{sid}.ts"}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ember-feed/1.0"
 
@@ -4763,7 +5032,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length", 0) or 0)
             body = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
-            if path == "/progress/report":
+            if path == "/live/favourite":
+                self._json(iptv_fav_toggle(int(body.get("id", 0))))
+            elif path == "/live/refresh":
+                threading.Thread(target=iptv_refresh, daemon=True).start()
+                self._json({"refreshing": True})
+            elif path == "/progress/report":
                 self._json(report(body))
             elif path == "/yt/progress":
                 self._json(yt_progress_report(body))
@@ -4818,6 +5092,29 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             elif path == "/status":
                 self._json(status_cards())
+            elif path.startswith("/live/"):
+                q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+                if not _xt():
+                    self._json({"error": "Live TV isn't set up: run lucapi/iptv-setup.sh on the Pi"}, 404)
+                elif path == "/live/groups":
+                    self._json(iptv_groups())
+                elif path == "/live/guide":
+                    self._json(iptv_guide(q.get("group", "all"), int(q.get("offset", 0)), min(100, int(q.get("limit", 40))),
+                                          q.get("from"), min(12.0, float(q.get("hours", 3)))))
+                elif path == "/live/prog":
+                    self._json(iptv_prog(int(q.get("ch", 0)), int(q.get("at", time.time()))))
+                elif path == "/live/search":
+                    self._json(iptv_search(q.get("q", "")))
+                elif path == "/live/nownext":
+                    self._json(iptv_nownext([int(i) for i in q.get("ids", "").split(",") if i.isdigit()]))
+                elif path == "/live/favourites":
+                    self._json({"favourites": _iptv_favs()})
+                elif re.fullmatch(r"/live/play/\d+", path):
+                    self._json(iptv_play(int(path.split("/")[3]), q.get("start"), q.get("minutes")))
+                elif path == "/live/status":
+                    self._json({k: v for k, v in _iptv_state.items()})
+                else:
+                    self._json({"error": "not found"}, 404)
             elif path == "/cats":
                 try:
                     self._json({"cats": cached("cats", 3, _cats), "cam": cam_now()})
@@ -5111,6 +5408,7 @@ def main():
     threading.Thread(target=_tapo_recorder, args=("main",), daemon=True).start()  # the Tapo: the last minute, for replays
     threading.Thread(target=_tapo_recorder, args=("sub",), daemon=True).start()
     threading.Thread(target=_tapo_motion, daemon=True).start()    # the Tapo: movement at the flap
+    threading.Thread(target=_iptv_loop, daemon=True).start()      # Live TV: channels and guide, every 6 hours
     srv = ThreadingHTTPServer(("0.0.0.0", CFG["port"]), Handler)
     print(f"[ember-feed] listening on :{CFG['port']}", flush=True)
     srv.serve_forever()
