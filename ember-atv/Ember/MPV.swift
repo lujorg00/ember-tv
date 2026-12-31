@@ -1,6 +1,6 @@
 import Foundation
 import UIKit
-import Libmpv
+import libmpv
 
 /// MoltenVK sometimes asks for a 1x1 drawable to finish a frame; ignoring that stops flicker (mpv #13651).
 final class MetalLayer: CAMetalLayer {
@@ -20,6 +20,49 @@ protocol MPVEvents: AnyObject {
     func mpvEnded(error: Bool)
     func mpvSubText(_ s: String)
     func mpvSubCodec(_ c: String)
+}
+
+/// What the player screen needs from a playing engine. Two engines: mpv (MPVCore, below) and KSPlayer (KSCore,
+/// the engine Omni plays through: Apple's own decoding and display, so HDR highlights and frame timing come out
+/// right). Property names are mpv's; KSCore answers the ones the player screen asks for.
+@MainActor
+protocol PlayerCore: AnyObject {
+    var events: MPVEvents? { get set }
+    var engineName: String { get }
+    func makeHost(url: URL, start: Double, audio: String?, hdr: Bool) -> UIViewController
+    func load(_ url: URL, start: Double, audio: String?)
+    func command(_ args: [String])
+    func commandAsync(_ args: [String])
+    func set(_ name: String, _ value: String)
+    func int(_ name: String) -> Int
+    func double(_ name: String) -> Double
+    func string(_ name: String) -> String?
+    func subtitlesDrawnByEmber(_ on: Bool)
+    var paused: Bool { get }
+    func togglePause()
+    func pause()
+    func play()
+    func seek(to s: Double)
+    func tracks() -> [Track]
+    func shutdown()
+}
+
+/// Which engine plays: KSPlayer on the Apple TV unless it's switched off in Settings (or for YouTube, whose picture
+/// and sound come as two streams, which only mpv takes); mpv on the iPhone.
+enum PlayerEngine {
+    static var useKS: Bool {
+        #if os(tvOS) && canImport(KSPlayer)
+        return UserDefaults.standard.object(forKey: "engineKS") as? Bool ?? true
+        #else
+        return false
+        #endif
+    }
+    @MainActor static func make(youtube: Bool) -> PlayerCore {
+        #if os(tvOS) && canImport(KSPlayer)
+        if useKS && !youtube { return KSCore() }
+        #endif
+        return MPVCore()
+    }
 }
 
 struct Track: Identifiable, Hashable {
@@ -67,7 +110,17 @@ final class MPVHostController: UIViewController {
 }
 
 /// mpv (the same player Ember PC uses), drawing with Metal: plays MKV, HEVC, Dolby Vision, DTS and TrueHD.
-final class MPVCore {
+final class MPVCore: PlayerCore {
+    var engineName: String { "mpv" }
+    func makeHost(url: URL, start: Double, audio: String?, hdr: Bool) -> UIViewController {
+        let c = MPVHostController(core: self)
+        c.url = url
+        c.start = start
+        c.audio = audio
+        c.hdr = hdr
+        return c
+    }
+
     private(set) var mpv: OpaquePointer?
     weak var events: MPVEvents?
     private let queue = DispatchQueue(label: "ember.mpv", qos: .userInitiated)
@@ -146,7 +199,7 @@ final class MPVCore {
         }, Unmanaged.passUnretained(self).toOpaque())
     }
 
-    func load(_ url: URL, start: Double, audio: String? = nil) {
+    func load(_ url: URL, start: Double, audio: String?) {
         guard let mpv else { return }
         mpv_set_property_string(mpv, "start", start > 1 ? String(Int(start)) : "none")
         if let audio, !audio.isEmpty {   // added whole (a list "set" would split the link at its colons)

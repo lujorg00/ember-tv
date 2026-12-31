@@ -1,7 +1,7 @@
 import Foundation
 import UIKit
 import SwiftUI
-import Libmpv
+import libmpv
 
 /// Preview pictures for scrubbing: a second, silent mpv opens the same stream, jumps to the time you're sliding to
 /// and draws that frame small (in software, into memory). Started on the first slide, closed with the player.

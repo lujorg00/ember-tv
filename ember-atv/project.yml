@@ -8,9 +8,14 @@ options:
     iOS: "17.0"
   createIntermediateGroups: true
 packages:
-  MPVKit:
-    url: https://github.com/mpvkit/MPVKit.git
-    revision: 98c3453e252922e3136422da3fbb2e341ed9edc8   # 1.1.0-n9.0.2 (mpv 0.41, FFmpeg 9)
+  # KSPlayer (the player Omni uses) and FFmpegKit, which carries FFmpeg for KSPlayer and mpv for the original player:
+  # both engines share one FFmpeg (MPVKit, used before, brought its own and the two clashed)
+  KSPlayer:
+    url: https://github.com/kingslay/KSPlayer.git
+    revision: ab4c4fc5c1a40e11079de42d0b889dc936014dff
+  FFmpegKit:
+    url: https://github.com/kingslay/FFmpegKit.git
+    from: 9.0.2
 targets:
   Ember:
     type: application
@@ -20,8 +25,10 @@ targets:
     sources:
       - path: Ember
     dependencies:
-      - package: MPVKit
-        product: MPVKit-GPL
+      - package: FFmpegKit
+        product: libmpv
+      - package: KSPlayer
+        product: KSPlayer
       - sdk: AVKit.framework          # the TV's picture-mode switching (UIWindow.avDisplayManager) lives here
       - sdk: AVFoundation.framework
       - sdk: CoreMedia.framework
@@ -29,7 +36,7 @@ targets:
       path: Ember/Info.plist
       properties:
         CFBundleDisplayName: Ember
-        CFBundleShortVersionString: "0.6.73"
+        CFBundleShortVersionString: "0.7.0"
         CFBundleVersion: "1"
         UILaunchScreen: {}
         UIAppFonts: [Selawik-Light.ttf, Selawik-Semilight.ttf, Selawik-Regular.ttf, Selawik-Semibold.ttf, Selawik-Bold.ttf, EmberSerif-Italic.ttf]
@@ -77,8 +84,8 @@ targets:
           - Info.plist
       - path: EmberPhone
     dependencies:
-      - package: MPVKit
-        product: MPVKit-GPL
+      - package: FFmpegKit
+        product: libmpv
       - sdk: AVFoundation.framework
       - sdk: CoreMedia.framework
     info:

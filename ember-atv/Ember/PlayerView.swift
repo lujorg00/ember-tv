@@ -23,7 +23,18 @@ final class PlayerModel: ObservableObject, MPVEvents {
     @Published var subDelay: Double = 0
     @Published var subScale: Double = UserDefaults.standard.object(forKey: "subSize") as? Double ?? 1.0
 
-    let core = MPVCore()
+    private(set) var core: PlayerCore = MPVCore()
+    private var coreChosen = false
+    /// Picks the engine for this stream, once, just before its picture is made.
+    func prepareCore(youtube: Bool) -> PlayerCore {
+        if !coreChosen {
+            coreChosen = true
+            core = PlayerEngine.make(youtube: youtube)
+            core.events = self
+            Diag.log("player: engine \(core.engineName)")
+        }
+        return core
+    }
     private(set) var session: PlaySession?
     weak var store: Store?
     private var lastReport = Date.distantPast
@@ -767,15 +778,10 @@ struct MPVView: UIViewControllerRepresentable {
     let start: Double
     var audio: String? = nil
     var hdr = false
-    func makeUIViewController(context: Context) -> MPVHostController {
-        let c = MPVHostController(core: model.core)
-        c.url = url
-        c.start = start
-        c.audio = audio
-        c.hdr = hdr
-        return c
+    func makeUIViewController(context: Context) -> UIViewController {
+        model.prepareCore(youtube: audio != nil).makeHost(url: url, start: start, audio: audio, hdr: hdr)
     }
-    func updateUIViewController(_ c: MPVHostController, context: Context) {}
+    func updateUIViewController(_ c: UIViewController, context: Context) {}
 }
 
 /// A button style that draws nothing: for the invisible button that takes the remote while the controls are hidden.

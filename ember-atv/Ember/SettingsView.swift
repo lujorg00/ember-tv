@@ -5,6 +5,7 @@ struct SettingsView: View {
     @EnvironmentObject var notices: Notices
     @AppStorage("feed") private var feed = ""
     @AppStorage("hdrOutput") private var hdrOutput = true
+    @AppStorage("engineKS") private var engineKS = true
 
     var body: some View {
         NavigationStack {
@@ -40,8 +41,9 @@ struct SettingsView: View {
                     }
                     Section {
                         Toggle("HDR output", isOn: $hdrOutput)
+                        Toggle("Omni's player (KSPlayer)", isOn: $engineKS)
                     } header: { Text("Picture") } footer: {
-                        Text("On (best): HDR and Dolby Vision go to the TV as HDR, at full quality. Needs Match Content > Match Dynamic Range on in the Apple TV's Video and Audio settings. Off: converted to a normal picture.")
+                        Text("HDR output on (best): HDR and Dolby Vision go to the TV as HDR, at full quality. Needs Match Content > Match Dynamic Range on in the Apple TV's Video and Audio settings. Off: converted to a normal picture.\n\nOmni's player on: films play through KSPlayer, the player Omni uses (Apple's own decoding and display: HDR highlights and frame timing as in Omni). Off: Ember's original player (mpv). YouTube always uses the original player.")
                     }
                     Section {
                         Button("Test notifications") {

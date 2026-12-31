@@ -18,13 +18,15 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
       - name: Tools
         run: |
           brew install xcodegen
+          ls -d /Applications/Xcode*.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1 || echo /Applications/Xcode.app)" || true
           xcodebuild -version
           xcodebuild -showsdks | grep -i tvos || true
 
@@ -61,10 +63,11 @@ jobs:
           name: ember-ipa
           path: ember-atv/Ember.ipa
 
+      # main is the download you install (atv); other branches build to atv-<branch> to try first
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: atv
-          name: Ember for Apple TV
+          tag_name: ${{ github.ref_name == 'main' && 'atv' || format('atv-{0}', github.ref_name) }}
+          name: ${{ github.ref_name == 'main' && 'Ember for Apple TV' || format('Ember for Apple TV ({0}, to try)', github.ref_name) }}
           body: "Unsigned. Install with atvloadly on lucapi (http://192.168.4.141:5533). Build ${{ github.run_number }}."
           files: ember-atv/Ember.ipa
           prerelease: true
