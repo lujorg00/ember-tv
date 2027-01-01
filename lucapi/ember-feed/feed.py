@@ -37,6 +37,7 @@ ember-feed: the small service on lucapi that feeds Ember on the TV.
   GET /picks/<code>/manifest.json -> "Ember picks", the picker as a Stremio addon for Omni and friends
   GET /browse/tiles -> your lists sorted into boxes (tiles), Home rows and the hero list
   GET /browse/cat/<tile>?type=&skip= -> a tile's titles; /browse/<kind>/<id> -> the old TMDB tiles
+  GET /live/list.m3u?group=&ch= -> the group's channels as a playlist for the PC's player (Up/Down change channel)
   GET /provider/<netflix|prime|disney|iplayer|itvx|channel4|hbomax|appletv|now|paramount> -> that service's home page, in its own app's row order
   GET /health       -> "ok"
 
@@ -5219,6 +5220,37 @@ def _iptv_favs():
         return []
 
 
+
+def iptv_m3u(group="all", start_ch=None):
+    """A channel list for the PC's player: the group's channels, the one you chose first, the rest in order after it
+    (wrapping round), so Up and Down in the player step through them. It carries your provider login, so it's only
+    handed to Ember, never logged."""
+    x = _xt()
+    base = x["server"].rstrip("/")
+    u, p = urllib.parse.quote(x["user"]), urllib.parse.quote(x["pass"])
+    with _iptv_lock:
+        c = _iptv_db()
+        if group == "fav":
+            favs = _iptv_favs()
+            chs = [r for r in c.execute(f"SELECT * FROM channels WHERE id IN ({','.join('?' * len(favs)) or 'NULL'})", favs)]
+            order = {sid: i for i, sid in enumerate(favs)}
+            chs.sort(key=lambda r: order.get(r["id"], 0))
+        elif group == "all":
+            chs = c.execute("SELECT * FROM channels ORDER BY num, name LIMIT 3000").fetchall()
+        else:
+            chs = c.execute("SELECT * FROM channels WHERE cat = ? ORDER BY num, name", (group,)).fetchall()
+        c.close()
+    ids = [r["id"] for r in chs]
+    if start_ch in ids:
+        i = ids.index(start_ch)
+        chs = chs[i:] + chs[:i]
+    lines = ["#EXTM3U"]
+    for r in chs:
+        name = f"{r['num']}  {r['name']}" if r["num"] else r["name"]
+        lines.append(f"#EXTINF:-1,{name.replace(',', ' ')}")
+        lines.append(f"{base}/live/{u}/{p}/{r['id']}.ts")
+    return "\n".join(lines) + "\n"
+
 def iptv_fav_toggle(sid):
     f = _iptv_favs()
     f = [i for i in f if i != sid] if sid in f else f + [sid]
@@ -5468,6 +5500,14 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(iptv_nownext([int(i) for i in q.get("ids", "").split(",") if i.isdigit()]))
                 elif path == "/live/favourites":
                     self._json({"favourites": _iptv_favs()})
+                elif path == "/live/list.m3u":
+                    body = iptv_m3u(q.get("group", "all"), int(q["ch"]) if q.get("ch", "").isdigit() else None).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "audio/x-mpegurl; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(body)
                 elif re.fullmatch(r"/live/play/\d+", path):
                     self._json(iptv_play(int(path.split("/")[3]), q.get("start"), q.get("minutes")))
                 elif path == "/live/status":

@@ -458,7 +458,7 @@ struct ProviderPage: View {
                 VStack(alignment: .leading, spacing: 14) {
                     heroTitle(c, height: 170, width: 520)
                     if let r = c.meta.rating, let v = Double(r), v >= 7 {
-                        Text("Rated \(r) on IMDb").font(look.font(22, .heavy)).foregroundStyle(Color(hex: "#7CE07C"))
+                        Text("Rated \(r)/10").font(look.font(22, .heavy)).foregroundStyle(Color(hex: "#7CE07C"))
                     }
                     Text(c.line + (c.age.isEmpty ? "" : "   \(c.age)") + "   UHD").font(look.font(21, .semibold)).foregroundStyle(.white.opacity(0.9))
                     Text(c.meta.description).font(look.font(22, .medium)).foregroundStyle(.white.opacity(0.9)).lineLimit(2)

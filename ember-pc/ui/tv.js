@@ -7,7 +7,7 @@
 
   const SEL = [".nav", ".btn", ".btn-chip", ".poster", ".t10", ".cw", ".tile", ".epc", ".wk-ep", ".wk-more", ".hn", ".stream",
     ".apptile", ".tp-dr-x", ".back", "input[type=text]", "input:not([type])", "select", "label.check", "label.toggle",
-    ".ep-mark", ".match button", ".tvm-b"].join(",");
+    ".ep-mark", ".match button", ".tvm-b", ".ptile", ".lv-ch", ".lv-prog", ".lv-sprog"].join(",");
   let cur = null;
 
   const visible = (el) => {
@@ -37,6 +37,11 @@
     el.classList.add("tvf");
     el.focus({ preventScroll: true });
     if (!scroll) return;
+    if (window.emberProvScroll && window.emberProvScroll(el, quick)) return;    // a service page moves its own way
+    if (el.closest(".lv-grid")) {                                              // the Live TV guide scrolls itself
+      el.scrollIntoView({ block: "nearest", inline: el.classList.contains("lv-ch") ? "nearest" : "center", behavior: quick ? "instant" : "smooth" });
+      return;
+    }
     // rows scroll sideways to keep the item in view; the page scrolls to keep its row in the middle
     const strip = el.closest(".strip");
     if (strip) {
