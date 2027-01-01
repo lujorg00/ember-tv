@@ -135,7 +135,9 @@ final class PlayerModel: ObservableObject, MPVEvents {
             if session?.trailer != true { intro = true; introUntil = Date().addingTimeInterval(13) }
             matchDisplay()
             setupTracks()
-            limitBrightMaster()
+            #if os(tvOS)
+            limitBrightMaster()      // the Apple TV only: the iPhone's screen isn't an HDR TV
+            #endif
         }
         started = true
         stayAwake(!paused && !done)

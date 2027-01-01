@@ -360,7 +360,9 @@ final class Store: ObservableObject {
         let huluChart = find("hulu", theirs, mine)
         let huluPopular: JSON = ["type": type, "id": "hulu-popular", "name": "Hulu"]
         let hulu: (String, JSON?, Bool) = huluChart != nil ? ("Hulu Top \(kind)", huluChart, true) : ("Popular on Hulu", huluPopular, true)
+        let oscars: JSON? = type == "movie" ? ["type": "movie", "id": "ember-col-oscars", "name": "Oscar Nominations"] : nil
         let plan: [(String, JSON?, Bool)] = [
+            ("Oscar Nominations", oscars, false),     // until you've watched them all (lucapi leaves out the ones you have)
             ("Trending Today", find("trending", mine, theirs), false),
             ("New \(kind) For You", find("^new .*for you", mine), false),
             ("Recommended For You", mine.first(where: Store.isAllTime), false),

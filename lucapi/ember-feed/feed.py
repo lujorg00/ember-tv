@@ -4174,6 +4174,9 @@ def browse_tiles():
         at = len([h for h in home if lifted(h) or foryou(h)])
         if rot and rot.get("rows"):
             home[at:at] = [{"type": r["type"], "id": r["id"], "name": r["name"], "style": "row"} for r in rot["rows"]]
+        # the Oscar nominations, just after your "for you" rows, until you've watched them all
+        if oscar_unwatched():
+            home[at:at] = [{"type": "movie", "id": "ember-col-oscars", "name": _oscar["name"], "style": "row"}]
         t = dict(t, home=home)
     return t
 
@@ -4389,7 +4392,130 @@ def rotation():
     return old[-1][1] if old else None
 
 
+
+# ------------------------------------------------------------------ Oscar nominations (Home and Films)
+# The films nominated at this year's Academy Awards, from Wikipedia's page for the ceremony (it lists every category's
+# nominees), matched on TMDB. Until this year's nominations are out (late January) it's last year's. Shown until
+# you've watched every one: films you've finished drop out. Best Picture nominees first, then by number of nominations.
+_oscar = {"at": 0, "name": "", "films": [], "error": ""}
+_OSCAR_SKIP = re.compile(r"short", re.I)          # short films are rarely anywhere to watch
+
+
+def _ordinal(n):
+    return f"{n}{'th' if 10 <= n % 100 <= 20 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def _oscar_parse(wikitext):
+    """{film title: (nominations, best picture?)} from a ceremony page's "Winners and nominees" tables."""
+    m = re.search(r"==\s*Winners and nominees\s*==(.*?)(\n==[^=]|\Z)", wikitext, re.S)
+    if not m:
+        return {}
+    sec = m.group(1)
+    sec = re.split(r"\n===\s*(Governors|Honorary|Multiple|Films with multiple)", sec)[0]
+    # each table: header cells name the categories ({{Academy Awards|Best Picture}} or [[Academy Award for Best Picture|...]]),
+    # then the cells below hold their nominees, left to right, row by row
+    heads, cells = [], []
+    for line in sec.split("\n"):
+        t = line.strip()
+        if t.startswith("!"):
+            c = re.search(r"\{\{Academy Awards\|([^|}]+)", t) or re.search(r"\[\[Academy Award for ([^|\]]+)", t)
+            heads.append(c.group(1).strip() if c else t)
+        elif re.match(r"\|\s*(valign|style|colspan)?.*\|\s*$", t) and not t.startswith("|-") and not t.startswith("|}"):
+            cells.append([])
+        elif t.startswith("*") and cells:
+            cells[-1].append(t)
+    films = {}
+    for cat, lines in zip(heads, cells):
+        if _OSCAR_SKIP.search(cat):
+            continue
+        best = bool(re.search(r"best picture", cat, re.I))
+        seen = set()
+        for ln in lines:
+            # a film is in italics: two quote marks, or five for the winner (names in bold have three)
+            for q, target, shown in re.findall(r"(?<!')('{2}|'{5})\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", ln):
+                title = (shown or target).strip().strip("'")
+                title = re.sub(r"\s*\((\d{4} )?film\)$", "", title)
+                if not title or title in seen:
+                    continue
+                seen.add(title)
+                n, b = films.get(title, (0, False))
+                films[title] = (n + 1, b or best)
+    return films
+
+
+def _oscar_build():
+    today = date.today()
+    # this year's ceremony once its nominations are on its page, else last year's
+    for year in (today.year, today.year - 1):
+        n = year - 1928
+        page = f"{_ordinal(n)}_Academy_Awards"
+        try:
+            req = urllib.request.Request(f"https://en.wikipedia.org/w/api.php?action=parse&page={page}&prop=wikitext&format=json&formatversion=2",
+                                         headers={"User-Agent": "ember-feed/1.0 (a home media hub; https://github.com/lujorg00/ember-tv)"})
+            with urllib.request.urlopen(req, timeout=25) as r:
+                raw = r.read()
+            wt = json.loads(raw).get("parse", {}).get("wikitext", "")
+        except Exception as e:
+            _oscar["error"] = f"Wikipedia: {e}"
+            continue
+        films = _oscar_parse(wt)
+        if len(films) < 8:
+            continue            # not announced yet
+        out = []
+        for title, (noms, best) in sorted(films.items(), key=lambda kv: (not kv[1][1], -kv[1][0], kv[0])):
+            hit = None
+            for yr in (year - 1, year - 2, None):
+                try:
+                    p = {"query": title}
+                    if yr:
+                        p["primary_release_year"] = yr
+                    res = _tmdb("/search/movie", **p).get("results", [])
+                except Exception:
+                    res = []
+                hit = next((r for r in res if (r.get("title") or "").lower() == title.lower()), res[0] if res else None)
+                if hit:
+                    break
+            if not hit:
+                continue
+            ms = _to_metas([hit], "movie")
+            if not ms:
+                continue
+            m = ms[0]
+            what = f"{noms} Oscar nomination{'s' if noms != 1 else ''}" + (", including Best Picture" if best else "")
+            m["description"] = f"{what}. " + (m.get("description") or "")
+            m["oscars"] = {"nominations": noms, "bestPicture": best}
+            out.append(m)
+        _oscar.update(at=time.time(), name=f"*Oscar* Nominations {year}", films=out, error="")
+        print(f"[ember-feed] Oscar nominations {year}: {len(out)} films", flush=True)
+        return
+    _oscar.update(at=time.time())
+
+
+def _oscar_loop():
+    time.sleep(60)
+    while True:
+        try:
+            _oscar_build()
+        except Exception as e:
+            _oscar["error"] = str(e)
+            print(f"[ember-feed] Oscar nominations: {e}", flush=True)
+        # every 6 hours; every hour in late January, so the new nominations show up the day they're announced
+        time.sleep(3600 if date.today().month == 1 and date.today().day >= 18 else 6 * 3600)
+
+
+def oscar_unwatched():
+    """The nominated films you haven't finished yet."""
+    if not _oscar["films"]:
+        return []
+    try:
+        seen = cached("watched", 900, _watched_status)
+    except Exception:
+        seen = {}
+    return [m for m in _oscar["films"] if seen.get(m["id"]) != "done"]
+
 def collection_metas(cid):
+    if cid == "ember-col-oscars":
+        return oscar_unwatched()
     rot = rotation() or {}
     return next((r["metas"] for r in rot.get("rows", []) if r["id"] == cid), [])
 
@@ -5810,7 +5936,8 @@ def main():
     threading.Thread(target=_tapo_recorder, args=("sub",), daemon=True).start()
     threading.Thread(target=_tapo_motion, daemon=True).start()    # the Tapo: movement at the flap
     threading.Thread(target=_iptv_loop, daemon=True).start()      # Live TV: channels and guide, every 6 hours
-    threading.Thread(target=_pp_warm, daemon=True).start()        # provider pages (Netflix, Prime Video...), every 3 hours
+    threading.Thread(target=_pp_warm, daemon=True).start()
+    threading.Thread(target=_oscar_loop, daemon=True).start()     # Oscar nominations (Wikipedia + TMDB), every 6 hours        # provider pages (Netflix, Prime Video...), every 3 hours
     srv = ThreadingHTTPServer(("0.0.0.0", CFG["port"]), Handler)
     print(f"[ember-feed] listening on :{CFG['port']}", flush=True)
     srv.serve_forever()
