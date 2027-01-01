@@ -37,6 +37,7 @@ ember-feed: the small service on lucapi that feeds Ember on the TV.
   GET /picks/<code>/manifest.json -> "Ember picks", the picker as a Stremio addon for Omni and friends
   GET /browse/tiles -> your lists sorted into boxes (tiles), Home rows and the hero list
   GET /browse/cat/<tile>?type=&skip= -> a tile's titles; /browse/<kind>/<id> -> the old TMDB tiles
+  GET /provider/<netflix|prime|disney|iplayer|itvx|channel4|hbomax|appletv|now|paramount> -> that service's home page, in its own app's row order
   GET /health       -> "ok"
 
 Config lives in config.json next to this file (see config.example.json).
@@ -2804,7 +2805,7 @@ def _to_metas(results, kind):
         if not imdb or not imdb.startswith("tt"):
             continue
         date = r.get("release_date") or r.get("first_air_date") or ""
-        out.append({"id": imdb, "type": "movie" if kind == "movie" else "series", "name": r.get("title") or r.get("name") or "",
+        out.append({"id": imdb, "tmdb": r["id"], "type": "movie" if kind == "movie" else "series", "name": r.get("title") or r.get("name") or "",
                     "poster": _img(r.get("poster_path"), "w342"), "background": _img(r.get("backdrop_path"), "w1280"),
                     "releaseInfo": date[:4], "imdbRating": f"{r['vote_average']:.1f}" if r.get("vote_average") else "",
                     "description": r.get("overview") or ""})
@@ -3096,7 +3097,7 @@ def _wikidata_logo(article):
             for c in e.get("claims", {}).get("P154", []):
                 f = c.get("mainsnak", {}).get("datavalue", {}).get("value")
                 if f:
-                    return "https://commons.wikimedia.org/wiki/Special:FilePath/" + urllib.parse.quote(f.replace(" ", "_")) + "?width=500"
+                    return "https://commons.wikimedia.org/wiki/Special:FilePath/" + urllib.parse.quote(f.replace(" ", "_")) + "?width=1600"
         return ""
     try:
         return cached(f"wikilogo:{article}", 30 * 24 * 3600, get)
@@ -4713,6 +4714,633 @@ def browse_list(kind, tid, typ="movie", page=1):
 # ------------------------------------------------------------------ HTTP
 
 
+
+
+# ------------------------------------------------------------------ provider pages (Netflix, Prime Video... in their own look)
+# Each service's home page, with the rows in the order that service's own TV app shows them (as filmed on your TV,
+# New Year 2027), filled from TMDB's UK listings for that service, your own Top lists, and what you watch in Ember.
+# The apps' own personal picks can't be seen from here, so "for you" rows come from your Ember history.
+# row: (kind, title, type, extra)  kind: recs, top, popular, new, genre, orig, cw, year, company, because, binge
+PROVIDER_PAGES = {
+    "netflix": {"name": "Netflix", "tmdb": "Netflix", "orig": "netflix", "top": r"netflix", "rows": [
+        ("recs", "We think you'll love these", "both", None), ("top", "Top 10 Series in the UK Today", "series", None),
+        ("top", "Top 10 Films in the UK Today", "movie", None), ("popular", "Today's Top Picks for You", "both", None),
+        ("year", "Most Watched in {lastyear}", "both", None), ("binge", "Can't Stop at Just One Episode", "series", None),
+        ("genre", "Discovery-Mode Easy Watches", "series", 35), ("new", "New on Netflix", "both", None),
+        ("orig", "Only on Netflix", "series", None)]},
+    "prime": {"name": "Prime Video", "tmdb": "Amazon Prime Video", "orig": "prime video", "top": r"prime|amazon", "rows": [
+        ("genre", "Comedy films", "movie", 35), ("top", "Top 10 in the UK", "both", None),
+        ("orig", "Featured Originals and Exclusives", "both", None), ("cw", "Continue watching", "both", None),
+        ("popular", "Popular now", "both", None), ("new", "New since your last visit", "both", None),
+        ("genre", "Adventure films", "movie", 12), ("genre", "Comedy TV shows", "series", 35), ("genre", "Drama films", "movie", 18)]},
+    "disney": {"name": "Disney+", "tmdb": "Disney Plus", "orig": "disney+", "top": r"disney", "rows": [
+        ("recs", "Recommended For You", "both", None), ("cw", "Continue Watching", "both", None),
+        ("binge", "Bingeable Series", "series", None), ("new", "Newly Added", "both", None),
+        ("because", "Because You Watched {title}", "both", None), ("company", "Featured Marvel", "both", "Marvel Studios"),
+        ("popular", "You May Also Like", "both", None), ("popular", "Series For You", "series", None),
+        ("orig", "Originals and Exclusives", "both", None)]},
+    "iplayer": {"name": "BBC iPlayer", "tmdb": "BBC iPlayer", "rows": [
+        ("popular", "Featured", "both", None), ("new", "New & Trending", "both", None),
+        ("genre", "UK True Crime Documentaries", "series", 99), ("cw", "Continue watching...", "both", None),
+        ("genre", "Films! Films! Films!", "movie", None), ("because", "If you liked '{title}'", "both", None),
+        ("binge", "Stream Every Episode", "series", None)]},
+    "itvx": {"name": "ITVX", "tmdb": "ITVX", "rows": [
+        ("popular", "Our Top Picks", "both", None), ("popular", "Everyone's Watching", "series", None),
+        ("binge", "Unmissable Boxsets", "series", None), ("genre", "Crime Thrillers", "both", 80),
+        ("genre", "Make it a Movie Night", "movie", None), ("new", "Fresh In", "both", None),
+        ("cw", "Continue Watching", "both", None), ("top", "Top 10 Most Watched", "both", None),
+        ("genre", "Dive Deeper into ITVX", "series", 99)]},
+    "channel4": {"name": "Channel 4", "tmdb": "Channel 4", "rows": [
+        ("popular", "Happy New Year!", "both", None), ("new", "New & Trending", "both", None),
+        ("genre", "Film4|Great films you know, great films you don't", "movie", None),
+        ("year", "Best of {lastyear}|The year's top telly", "series", None), ("genre", "Here for the Drama", "series", 18),
+        ("genre", "Comedy Feast", "series", 35)]},
+    "hbomax": {"name": "HBO Max", "tmdb": "HBO Max", "orig": "hbo max", "top": r"hbo|\bmax\b", "rows": [
+        ("cw", "Continue Watching", "both", None), ("new", "Just Added", "both", None), ("recs", "Recommended For You", "both", None),
+        ("orig", "HBO Originals", "series", None), ("popular", "Popular", "both", None)]},
+    "appletv": {"name": "Apple TV", "tmdb": "Apple TV Plus", "orig": "apple tv+", "top": r"apple", "rows": [
+        ("cw", "Continue Watching", "both", None), ("top", "Top Chart: Apple TV", "both", None), ("new", "New Releases", "both", None),
+        ("orig", "Apple Originals", "both", None)]},
+    "now": {"name": "NOW", "tmdb": "NOW TV", "rows": [
+        ("cw", "Continue watching", "both", None), ("top", "Top 10 on NOW", "both", None), ("new", "New & trending", "both", None),
+        ("popular", "HBO Max on NOW", "series", None)]},
+    "paramount": {"name": "Paramount+", "tmdb": "Paramount Plus", "orig": "paramount+", "top": r"paramount", "rows": [
+        ("cw", "Keep Watching", "both", None), ("popular", "Trending", "both", None), ("orig", "Paramount+ Originals", "both", None),
+        ("new", "New to Paramount+", "both", None)]},
+}
+PROVIDER_FREE = {"iplayer", "itvx", "channel4"}      # free services are listed by TMDB as free / with ads
+
+
+def _pp_provider(key, k):
+    """The service's TMDB provider id in the UK (film and TV lists can differ)."""
+    want = PROVIDER_PAGES[key]["tmdb"].lower()
+    def build():
+        res = _tmdb(f"/watch/providers/{k}", watch_region="GB").get("results", [])
+        hit = next((x for x in res if x.get("provider_name", "").lower() == want), None) \
+            or next((x for x in res if x.get("provider_name", "").lower().startswith(want)), None) \
+            or next((x for x in res if want.split()[0] in x.get("provider_name", "").lower()), None)
+        return hit["provider_id"] if hit else None
+    return cached(f"pp-prov:{key}:{k}", 7 * 86400, build)
+
+
+def _pp_discover(key, k, **p):
+    pid = _pp_provider(key, k)
+    if not pid:
+        return []
+    p.update(with_watch_providers=pid, watch_region="GB")
+    if key in PROVIDER_FREE:
+        p["with_watch_monetization_types"] = "flatrate|free|ads"
+    return _tmdb(f"/discover/{k}", **p).get("results", [])
+
+
+def _pp_tmdb_id(imdb, typ):
+    def build():
+        f = _tmdb(f"/find/{imdb}", external_source="imdb_id")
+        r = (f.get("movie_results") if typ == "movie" else f.get("tv_results")) or []
+        return r[0] if r else None
+    return cached(f"pp-find:{imdb}", 30 * 86400, build)
+
+
+def _pp_on(key, typ, tmdb_id):
+    """Is this title on the service in the UK right now?"""
+    k = "movie" if typ == "movie" else "tv"
+    def build():
+        gb = (_tmdb(f"/{k}/{tmdb_id}/watch/providers").get("results") or {}).get("GB") or {}
+        return [x.get("provider_id") for t in ("flatrate", "free", "ads") for x in gb.get(t, [])]
+    try:
+        return _pp_provider(key, k) in cached(f"pp-on:{k}:{tmdb_id}", 3 * 86400, build)
+    except Exception:
+        return False
+
+
+def _pp_meta(r, k):
+    ms = _to_metas([r], k)
+    return ms[0] if ms else None
+
+
+def _pp_recent(n=8):
+    """What you've watched in Ember lately (newest first): (imdb, type)."""
+    with _db_lock:
+        rows = db().execute("SELECT imdb, type, MAX(updated) u FROM positions WHERE source='ember' GROUP BY imdb "
+                            "ORDER BY u DESC LIMIT ?", (n,)).fetchall()
+    return [(r[0], r[1]) for r in rows]
+
+
+def _pp_mix(a, b):
+    out, seen = [], set()
+    for pair in zip(a, b):
+        for m in pair:
+            if m and m["id"] not in seen:
+                seen.add(m["id"]); out.append(m)
+    for m in a[len(b):] + b[len(a):]:
+        if m["id"] not in seen:
+            seen.add(m["id"]); out.append(m)
+    return out
+
+
+def _pp_row(key, kind, typ, extra, state):
+    kinds = ["movie", "tv"] if typ == "both" else ["movie" if typ == "movie" else "tv"]
+    def per(fn):
+        lists = [fn(k) for k in kinds]
+        return _pp_mix(*lists) if len(lists) == 2 else lists[0]
+    today = date.today()
+    if kind == "popular":
+        return per(lambda k: _to_metas(_pp_discover(key, k, sort_by="popularity.desc", **{"vote_count.gte": 20}), k)[:20])
+    if kind == "new":
+        def f(k):
+            d = "primary_release_date" if k == "movie" else "first_air_date"
+            return _to_metas(_pp_discover(key, k, sort_by="popularity.desc", **{f"{d}.gte": (today - timedelta(days=150)).isoformat(),
+                                                                               f"{d}.lte": today.isoformat()}), k)[:20]
+        return per(f)
+    if kind == "year":
+        y = today.year - 1
+        def f(k):
+            d = "primary_release_year" if k == "movie" else "first_air_date_year"
+            return _to_metas(_pp_discover(key, k, sort_by="popularity.desc", **{d: y}), k)[:20]
+        return per(f)
+    if kind == "binge":
+        return per(lambda k: _to_metas(_pp_discover(key, k, sort_by="vote_count.desc", **{"vote_average.gte": 7.5}), k)[:20])
+    if kind == "genre":
+        def f(k):
+            p = {"sort_by": "popularity.desc", "vote_count.gte": 20}
+            if extra:
+                p["with_genres"] = extra
+            return _to_metas(_pp_discover(key, k, **p), k)[:20]
+        return per(f)
+    if kind == "company":
+        c = next((x for x in _tmdb("/search/company", query=extra).get("results", []) if x.get("name", "").lower() == extra.lower()), None)
+        if not c:
+            return []
+        return per(lambda k: _to_metas(_pp_discover(key, k, with_companies=c["id"], sort_by="popularity.desc"), k)[:20])
+    if kind == "orig":
+        o = PROVIDER_PAGES[key].get("orig")
+        if not o:
+            return []
+        types = ["movie", "series"] if typ == "both" else [typ]
+        lists = [browse_originals(o, t).get("metas", [])[:20] for t in types]
+        return _pp_mix(*lists) if len(lists) == 2 else lists[0]
+    if kind == "top":
+        return _pp_top(key, typ)
+    if kind in ("cw", "recs", "because"):
+        return _pp_personal(key, kind, typ, state)
+    return []
+
+
+def _pp_top(key, typ):
+    """Your Top list for this service (the lists addon or AIOStreams), else what's most popular on it this week."""
+    pat = PROVIDER_PAGES[key].get("top")
+    types = ["movie", "series"] if typ == "both" else [typ]
+    out = []
+    for t in types:
+        got = []
+        if pat:
+            aio_base = re.sub(r"/manifest\.json.*$", "", shared_settings().get("aio", "") or "")
+            for aio, man in ((False, lambda: _addon_json("/manifest.json")),
+                             (True, lambda: json.loads(http_get(aio_base + "/manifest.json", timeout=15)))):
+                if aio and not aio_base:
+                    continue
+                try:
+                    cats = cached(f"pp-man:{int(aio)}", 3600, man).get("catalogs", [])
+                except Exception:
+                    continue
+                c = next((c for c in cats if c.get("type") == t and re.search(pat, c.get("name", ""), re.I)
+                          and re.search(r"top|popular|trending", c.get("name", "") + c.get("id", ""), re.I)), None) \
+                    or next((c for c in cats if c.get("type") == t and re.search(pat, c.get("name", ""), re.I)
+                             and not any(e.get("isRequired") for e in c.get("extra", []))), None)
+                if c:
+                    got = toplist(t, c["id"], aio).get("metas", [])[:10]
+                    if got:
+                        break
+        if not got:
+            k = "movie" if t == "movie" else "tv"
+            got = _to_metas(_pp_discover(key, k, sort_by="popularity.desc", **{"vote_count.gte": 50}), k)[:10]
+        out.append(got)
+    return (_pp_mix(*out) if len(out) == 2 else out[0])[:10]
+
+
+def _pp_personal(key, kind, typ, state):
+    if kind == "cw":
+        items = []
+        prog = _progress()
+        for imdb, it in list(prog.items())[:30]:
+            r = _pp_tmdb_id(imdb, it["type"])
+            if r and _pp_on(key, it["type"], r["id"]):
+                m = _pp_meta(r, "movie" if it["type"] == "movie" else "tv")
+                if m:
+                    m.update(progress=it.get("progress"), season=it.get("season"), episode=it.get("episode"))
+                    items.append(m)
+        for u in up_next()[:20]:
+            if any(x["id"] == u["imdb"] for x in items):
+                continue
+            r = _pp_tmdb_id(u["imdb"], "series")
+            if r and _pp_on(key, "series", r["id"]):
+                m = _pp_meta(r, "tv")
+                if m:
+                    m.update(progress=0, season=u.get("season"), episode=u.get("episode"), next=True)
+                    items.append(m)
+        return items[:20]
+    recent = _pp_recent(10)
+    if kind == "because":
+        for imdb, t in recent:
+            r = _pp_tmdb_id(imdb, t)
+            if r and _pp_on(key, t, r["id"]):
+                state["because"] = r.get("title") or r.get("name") or ""
+                k = "movie" if t == "movie" else "tv"
+                recs = _tmdb(f"/{k}/{r['id']}/recommendations").get("results", [])[:20]
+                return _to_metas([x for x in recs if _pp_on(key, t, x["id"])], k)[:20]
+        return []
+    # recs: recommendations from your last few titles that are on this service, topped up with what's popular there
+    pool, checked = [], 0
+    for imdb, t in recent[:4]:
+        r = _pp_tmdb_id(imdb, t)
+        if not r:
+            continue
+        k = "movie" if t == "movie" else "tv"
+        for x in _tmdb(f"/{k}/{r['id']}/recommendations").get("results", [])[:10]:
+            if checked > 40:
+                break
+            checked += 1
+            if _pp_on(key, t, x["id"]):
+                pool.append((x, k))
+    metas = []
+    for x, k in pool:
+        m = _pp_meta(x, k)
+        if m and all(m["id"] != y["id"] for y in metas):
+            metas.append(m)
+    if len(metas) < 12:
+        metas += [m for m in _pp_row(key, "popular", typ, None, state) if all(m["id"] != y["id"] for y in metas)]
+    return metas[:20]
+
+
+def _pp_extras(m):
+    """Title art, genres, runtime, age rating and tagline for the hero and the big cards."""
+    k = "movie" if m["type"] == "movie" else "tv"
+    tid = m.get("tmdb")
+    if not tid:
+        r = _pp_tmdb_id(m["id"], m["type"])
+        tid = r and r["id"]
+    if not tid:
+        return m
+    def build():
+        d = _tmdb(f"/{k}/{tid}", append_to_response="images,release_dates,content_ratings", include_image_language="en,null")
+        logos = (d.get("images") or {}).get("logos") or []
+        logo = next((l for l in logos if l.get("iso_639_1") == "en"), logos[0] if logos else None)
+        age = ""
+        if k == "movie":
+            for c in (d.get("release_dates") or {}).get("results", []):
+                if c.get("iso_3166_1") == "GB":
+                    age = next((x["certification"] for x in c.get("release_dates", []) if x.get("certification")), "")
+        else:
+            age = next((c["rating"] for c in (d.get("content_ratings") or {}).get("results", []) if c.get("iso_3166_1") == "GB"), "")
+        rt = d.get("runtime") or (d.get("episode_run_time") or [None])[0]
+        return {"logo": _img(logo["file_path"], "w500") if logo else "", "genres": [g["name"] for g in d.get("genres", [])][:2],
+                "runtime": rt, "age": age, "tagline": d.get("tagline") or "", "seasons": d.get("number_of_seasons"),
+                "backdropHD": _img(d.get("backdrop_path"), "original") if d.get("backdrop_path") else ""}
+    try:
+        x = cached(f"pp-x:{k}:{tid}", 86400, build)
+    except Exception:
+        return m
+    out = dict(m)
+    for kk, v in x.items():
+        if v:
+            out[kk] = v
+    if not out.get("background") and out.get("backdropHD"):
+        out["background"] = out["backdropHD"].replace("/original/", "/w1280/")
+    return out
+
+
+def provider_page(key):
+    if key not in PROVIDER_PAGES:
+        raise ValueError("unknown service")
+    spec = PROVIDER_PAGES[key]
+
+    def build():
+        state = {}
+        with concurrent.futures.ThreadPoolExecutor(6) as ex:
+            futs = [ex.submit(_pp_row, key, kind, typ, extra, state) for kind, _, typ, extra in spec["rows"]]
+            lists = []
+            for f in futs:
+                try:
+                    lists.append(f.result(timeout=120))
+                except Exception as e:
+                    print(f"[ember-feed] provider {key}: a row failed: {e}", flush=True)
+                    lists.append([])
+        rows = []
+        for (kind, title, typ, extra), metas in zip(spec["rows"], lists):
+            if not metas:
+                continue
+            t = title.replace("{lastyear}", str(date.today().year - 1)).replace("{title}", state.get("because", ""))
+            head, _, sub = t.partition("|")
+            rows.append({"kind": kind, "title": head, "subtitle": sub, "type": typ, "metas": metas[:24]})
+        # the banner: the service's most popular titles right now, with their title art and details
+        heroes = []
+        for r in rows:
+            if r["kind"] in ("popular", "orig", "top", "new"):
+                heroes += [m for m in r["metas"][:4] if all(m["id"] != h["id"] for h in heroes)]
+            if len(heroes) >= 8:
+                break
+        with concurrent.futures.ThreadPoolExecutor(6) as ex:
+            heroes = [h for h in ex.map(_pp_extras, heroes[:8]) if h.get("backdropHD") or h.get("background")]
+        # the first three of every row get their details too (the big focused cards show them)
+        with concurrent.futures.ThreadPoolExecutor(6) as ex:
+            for r in rows:
+                r["metas"][:3] = list(ex.map(_pp_extras, r["metas"][:3]))
+        return {"key": key, "name": spec["name"], "logo": _pp_logo(key), "hero": heroes, "rows": rows}
+    return cached(f"provider:{key}", 3 * 3600, build)
+
+
+def _pp_logo(key):
+    try:
+        for x in _tmdb("/watch/providers/tv", watch_region="GB").get("results", []):
+            if x.get("provider_id") == _pp_provider(key, "tv"):
+                return _img(x.get("logo_path"), "original")
+    except Exception:
+        pass
+    return ""
+
+
+def _pp_warm():
+    """Build the busiest services' pages in the background every few hours, so they open at once."""
+    time.sleep(90)
+    while True:
+        for k in ("netflix", "prime", "disney", "iplayer", "itvx", "channel4"):
+            try:
+                with _cache_lock:
+                    _cache.pop(f"provider:{k}", None)
+                provider_page(k)
+            except Exception as e:
+                print(f"[ember-feed] provider warm {k}: {e}", flush=True)
+        time.sleep(3 * 3600 - 600)
+
+
+# ------------------------------------------------------------------ Live TV (an Xtream Codes provider)
+# The channel list and the TV guide come from your provider (set up with lucapi/iptv-setup.sh: the login is kept only
+# in config.json on the Pi). The Pi keeps them in iptv.db, rebuilt every 6 hours, so the TVs get small, ready answers
+# however many thousands of channels there are. Now & next for the channels on screen comes fresh from the provider.
+IPTV_DB = HERE / "iptv.db"
+IPTV_FAV = HERE / "iptv-favourites.json"
+_iptv_lock = threading.Lock()
+_iptv_state = {"refreshed": 0, "channels": 0, "programmes": 0, "error": "", "busy": False}
+
+
+def _xt():
+    x = CFG.get("xtream") or {}
+    return x if x.get("server") and x.get("user") and x.get("pass") else None
+
+
+def _xt_api(action="", **params):
+    x = _xt()
+    q = {"username": x["user"], "password": x["pass"]}
+    if action:
+        q["action"] = action
+    q.update({k: v for k, v in params.items() if v is not None})
+    return json.loads(http_get(x["server"].rstrip("/") + "/player_api.php?" + urllib.parse.urlencode(q), timeout=60))
+
+
+def _iptv_conn(path=None):
+    c = sqlite3.connect(str(path or IPTV_DB), timeout=30, check_same_thread=False)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def _xmltv_time(s):
+    # "20261230200000 +0000" (the offset may be missing: then it's UTC)
+    s = (s or "").strip()
+    try:
+        dt = datetime.strptime(s[:14], "%Y%m%d%H%M%S")
+        off = s[14:].strip()
+        secs = 0
+        if off and off[0] in "+-" and len(off) >= 5:
+            secs = (int(off[1:3]) * 3600 + int(off[3:5]) * 60) * (1 if off[0] == "+" else -1)
+        return int(dt.replace(tzinfo=ZoneInfo("UTC")).timestamp()) - secs + int((CFG.get("xtream") or {}).get("epg_shift_min", 0)) * 60
+    except Exception:
+        return 0
+
+
+def iptv_refresh():
+    """Downloads the provider's channels and guide into a new iptv.db, then swaps it in."""
+    if not _xt() or _iptv_state["busy"]:
+        return
+    _iptv_state["busy"] = True
+    tmp = HERE / "iptv.tmp.db"
+    try:
+        t0 = time.time()
+        cats = _xt_api("get_live_categories") or []
+        streams = _xt_api("get_live_streams") or []
+        if tmp.exists():
+            tmp.unlink()
+        c = _iptv_conn(tmp)
+        c.executescript("""
+            CREATE TABLE cats(id TEXT PRIMARY KEY, name TEXT, pos INTEGER);
+            CREATE TABLE channels(id INTEGER PRIMARY KEY, num INTEGER, name TEXT, name_l TEXT, cat TEXT, logo TEXT,
+                                  epg TEXT, archive INTEGER, archive_days INTEGER);
+            CREATE TABLE progs(ch INTEGER, s INTEGER, e INTEGER, t TEXT, t_l TEXT, d TEXT);
+        """)
+        c.executemany("INSERT OR REPLACE INTO cats VALUES (?,?,?)",
+                      [(str(k.get("category_id")), k.get("category_name") or "", i) for i, k in enumerate(cats)])
+        rows, by_epg = [], {}
+        for s in streams:
+            sid = int(s.get("stream_id") or 0)
+            if not sid:
+                continue
+            name = (s.get("name") or "").strip()
+            epg = (s.get("epg_channel_id") or "").strip()
+            rows.append((sid, int(s.get("num") or 0), name, name.lower(), str(s.get("category_id") or ""),
+                         s.get("stream_icon") or "", epg, int(s.get("tv_archive") or 0), int(s.get("tv_archive_duration") or 0)))
+            if epg:
+                by_epg.setdefault(epg, []).append(sid)
+        c.executemany("INSERT OR REPLACE INTO channels VALUES (?,?,?,?,?,?,?,?,?)", rows)
+        c.commit()
+        # the guide: one big XMLTV file, read as it downloads (it can be hundreds of MB), keeping 4 days
+        import xml.etree.ElementTree as ET
+        x = _xt()
+        url = x["server"].rstrip("/") + "/xmltv.php?" + urllib.parse.urlencode({"username": x["user"], "password": x["pass"]})
+        now = time.time()
+        lo, hi = now - 6 * 3600, now + 4 * 86400
+        batch, n = [], 0
+        req = urllib.request.Request(url, headers={"User-Agent": "ember-feed"})
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            src = resp
+            if url.endswith(".gz") or resp.headers.get("Content-Encoding") == "gzip":
+                import gzip
+                src = gzip.GzipFile(fileobj=resp)
+            for ev, el in ET.iterparse(src, events=("end",)):
+                if el.tag == "programme":
+                    ids = by_epg.get(el.get("channel") or "")
+                    if ids:
+                        s, e = _xmltv_time(el.get("start")), _xmltv_time(el.get("stop"))
+                        if e > lo and s < hi:
+                            t = (el.findtext("title") or "").strip()
+                            d = (el.findtext("desc") or "").strip()[:600]
+                            for sid in ids:
+                                batch.append((sid, s, e, t, t.lower(), d))
+                            if len(batch) > 5000:
+                                c.executemany("INSERT INTO progs VALUES (?,?,?,?,?,?)", batch)
+                                n += len(batch)
+                                batch = []
+                    el.clear()
+                elif el.tag == "channel":
+                    el.clear()
+        if batch:
+            c.executemany("INSERT INTO progs VALUES (?,?,?,?,?,?)", batch)
+            n += len(batch)
+        c.executescript("CREATE INDEX progs_ch ON progs(ch, s); CREATE INDEX progs_s ON progs(s);")
+        c.commit()
+        c.close()
+        with _iptv_lock:
+            os.replace(tmp, IPTV_DB)
+        _iptv_state.update(refreshed=int(time.time()), channels=len(rows), programmes=n, error="")
+        print(f"[ember-feed] live tv: {len(rows)} channels, {n} programmes ({int(time.time() - t0)}s)", flush=True)
+    except Exception as e:
+        _iptv_state["error"] = str(e)[:200].replace((_xt() or {}).get("pass", "\x00") or "\x00", "***")
+        print(f"[ember-feed] live tv refresh failed: {_iptv_state['error']}", flush=True)
+    finally:
+        _iptv_state["busy"] = False
+
+
+def _iptv_loop():
+    time.sleep(30)
+    while True:
+        if _xt():
+            iptv_refresh()
+        time.sleep(6 * 3600)
+
+
+def _iptv_db():
+    if not IPTV_DB.exists():
+        raise RuntimeError("Live TV isn't set up yet (lucapi/iptv-setup.sh), or its first download is still running")
+    return _iptv_conn()
+
+
+def _iptv_favs():
+    try:
+        return [int(i) for i in json.loads(IPTV_FAV.read_text())]
+    except Exception:
+        return []
+
+
+def iptv_fav_toggle(sid):
+    f = _iptv_favs()
+    f = [i for i in f if i != sid] if sid in f else f + [sid]
+    IPTV_FAV.write_text(json.dumps(f))
+    return {"favourites": f}
+
+
+def _ch(r):
+    return {"id": r["id"], "num": r["num"], "name": r["name"], "logo": r["logo"], "archive": r["archive_days"] if r["archive"] else 0}
+
+
+def iptv_groups():
+    with _iptv_lock:
+        c = _iptv_db()
+        rows = c.execute("SELECT cats.id, cats.name, COUNT(channels.id) n FROM cats JOIN channels ON channels.cat = cats.id "
+                         "GROUP BY cats.id ORDER BY cats.pos").fetchall()
+        total = c.execute("SELECT COUNT(*) FROM channels").fetchone()[0]
+        c.close()
+    hidden = set((CFG.get("xtream") or {}).get("hidden_groups") or [])
+    return {"total": total, "favourites": len(_iptv_favs()),
+            "groups": [{"id": r["id"], "name": r["name"], "count": r["n"]} for r in rows if r["id"] not in hidden],
+            "refreshed": _iptv_state["refreshed"], "error": _iptv_state["error"]}
+
+
+def iptv_guide(group="all", offset=0, limit=40, frm=None, hours=3):
+    """A page of the guide: channels (a group, favourites or all, in the provider's order) and their programmes."""
+    frm = int(frm or time.time() - 1800)
+    to = frm + int(hours * 3600)
+    with _iptv_lock:
+        c = _iptv_db()
+        if group == "fav":
+            favs = _iptv_favs()
+            chs = [r for r in c.execute(f"SELECT * FROM channels WHERE id IN ({','.join('?' * len(favs)) or 'NULL'})", favs)]
+            order = {sid: i for i, sid in enumerate(favs)}
+            chs.sort(key=lambda r: order.get(r["id"], 0))
+            total = len(chs)
+            chs = chs[offset:offset + limit]
+        else:
+            where, args = ("WHERE cat = ?", [group]) if group != "all" else ("", [])
+            total = c.execute(f"SELECT COUNT(*) FROM channels {where}", args).fetchone()[0]
+            chs = c.execute(f"SELECT * FROM channels {where} ORDER BY num, name LIMIT ? OFFSET ?", args + [limit, offset]).fetchall()
+        ids = [r["id"] for r in chs]
+        progs = {}
+        if ids:
+            for p in c.execute(f"SELECT ch, s, e, t FROM progs WHERE ch IN ({','.join('?' * len(ids))}) AND e > ? AND s < ? ORDER BY s",
+                               ids + [frm, to]):
+                progs.setdefault(str(p["ch"]), []).append({"s": p["s"], "e": p["e"], "t": p["t"]})
+        c.close()
+    return {"total": total, "offset": offset, "from": frm, "to": to, "channels": [_ch(r) for r in chs], "progs": progs}
+
+
+def iptv_prog(ch, at):
+    with _iptv_lock:
+        c = _iptv_db()
+        p = c.execute("SELECT * FROM progs WHERE ch = ? AND s <= ? AND e > ? LIMIT 1", (ch, at, at)).fetchone()
+        r = c.execute("SELECT * FROM channels WHERE id = ?", (ch,)).fetchone()
+        c.close()
+    return {"channel": _ch(r) if r else None,
+            "prog": {"s": p["s"], "e": p["e"], "t": p["t"], "d": p["d"]} if p else None}
+
+
+def iptv_search(q):
+    q = (q or "").strip().lower()
+    if len(q) < 2:
+        return {"channels": [], "progs": []}
+    now = int(time.time())
+    with _iptv_lock:
+        c = _iptv_db()
+        chans = []
+        if q.isdigit():
+            chans = c.execute("SELECT * FROM channels WHERE num = ? LIMIT 5", (int(q),)).fetchall()
+        chans += c.execute("SELECT * FROM channels WHERE name_l LIKE ? ORDER BY (name_l LIKE ?) DESC, num LIMIT 30",
+                           (f"%{q}%", f"{q}%")).fetchall()
+        progs = c.execute("SELECT progs.ch, progs.s, progs.e, progs.t, channels.num, channels.name FROM progs "
+                          "JOIN channels ON channels.id = progs.ch WHERE progs.t_l LIKE ? AND progs.e > ? "
+                          "ORDER BY (progs.s <= ?) DESC, progs.s LIMIT 60", (f"%{q}%", now, now)).fetchall()
+        c.close()
+    seen, out = set(), []
+    for r in chans:
+        if r["id"] not in seen:
+            seen.add(r["id"])
+            out.append(_ch(r))
+    return {"channels": out[:30],
+            "progs": [{"ch": p["ch"], "num": p["num"], "name": p["name"], "s": p["s"], "e": p["e"], "t": p["t"], "now": p["s"] <= now} for p in progs]}
+
+
+def iptv_nownext(ids):
+    """Now and next, fresh from the provider (it tracks late changes better than the big guide file)."""
+    import base64 as b64
+    out = {}
+
+    def one(sid):
+        try:
+            j = cached(f"xt-short:{sid}", 120, lambda: _xt_api("get_short_epg", stream_id=sid, limit=2))
+            items = []
+            for it in (j.get("epg_listings") or [])[:2]:
+                def dec(v):
+                    try:
+                        return b64.b64decode(v).decode("utf-8", "replace")
+                    except Exception:
+                        return v or ""
+                items.append({"s": int(it.get("start_timestamp") or 0), "e": int(it.get("stop_timestamp") or 0),
+                              "t": dec(it.get("title")), "d": dec(it.get("description"))[:400]})
+            out[str(sid)] = items
+        except Exception:
+            out[str(sid)] = []
+    with concurrent.futures.ThreadPoolExecutor(8) as ex:
+        list(ex.map(one, ids[:40]))
+    return out
+
+
+def iptv_play(sid, start=None, minutes=None):
+    """The stream's address (it carries your provider login, so it's only handed to Ember, never logged)."""
+    x = _xt()
+    base = x["server"].rstrip("/")
+    u, p = urllib.parse.quote(x["user"]), urllib.parse.quote(x["pass"])
+    if start:   # catch-up: from a programme's start, on channels that keep recordings
+        t = datetime.fromtimestamp(int(start), TZ).strftime("%Y-%m-%d:%H-%M")
+        return {"url": f"{base}/timeshift/{u}/{p}/{int(minutes or 120)}/{t}/{sid}.ts"}
+    return {"url": f"{base}/live/{u}/{p}/{sid}.ts"}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "ember-feed/1.0"
 
@@ -4763,7 +5391,12 @@ class Handler(BaseHTTPRequestHandler):
         try:
             n = int(self.headers.get("Content-Length", 0) or 0)
             body = json.loads(self.rfile.read(min(n, 65536)) or b"{}")
-            if path == "/progress/report":
+            if path == "/live/favourite":
+                self._json(iptv_fav_toggle(int(body.get("id", 0))))
+            elif path == "/live/refresh":
+                threading.Thread(target=iptv_refresh, daemon=True).start()
+                self._json({"refreshing": True})
+            elif path == "/progress/report":
                 self._json(report(body))
             elif path == "/yt/progress":
                 self._json(yt_progress_report(body))
@@ -4818,6 +5451,29 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             elif path == "/status":
                 self._json(status_cards())
+            elif path.startswith("/live/"):
+                q = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).items()}
+                if not _xt():
+                    self._json({"error": "Live TV isn't set up: run lucapi/iptv-setup.sh on the Pi"}, 404)
+                elif path == "/live/groups":
+                    self._json(iptv_groups())
+                elif path == "/live/guide":
+                    self._json(iptv_guide(q.get("group", "all"), int(q.get("offset", 0)), min(100, int(q.get("limit", 40))),
+                                          q.get("from"), min(12.0, float(q.get("hours", 3)))))
+                elif path == "/live/prog":
+                    self._json(iptv_prog(int(q.get("ch", 0)), int(q.get("at", time.time()))))
+                elif path == "/live/search":
+                    self._json(iptv_search(q.get("q", "")))
+                elif path == "/live/nownext":
+                    self._json(iptv_nownext([int(i) for i in q.get("ids", "").split(",") if i.isdigit()]))
+                elif path == "/live/favourites":
+                    self._json({"favourites": _iptv_favs()})
+                elif re.fullmatch(r"/live/play/\d+", path):
+                    self._json(iptv_play(int(path.split("/")[3]), q.get("start"), q.get("minutes")))
+                elif path == "/live/status":
+                    self._json({k: v for k, v in _iptv_state.items()})
+                else:
+                    self._json({"error": "not found"}, 404)
             elif path == "/cats":
                 try:
                     self._json({"cats": cached("cats", 3, _cats), "cam": cam_now()})
@@ -4996,6 +5652,8 @@ class Handler(BaseHTTPRequestHandler):
             elif re.fullmatch(r"/reviews/(movie|series)/tt\d+", path):
                 parts = path.split("/")
                 self._json(reviews(parts[2], parts[3]))
+            elif re.fullmatch(r"/provider/[a-z0-9]+", path):
+                self._json(provider_page(path.split("/")[2]))
             elif re.fullmatch(r"/toplist/(movie|series)/[^/]+\.json", path):
                 parts = path.split("/")
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
@@ -5111,6 +5769,8 @@ def main():
     threading.Thread(target=_tapo_recorder, args=("main",), daemon=True).start()  # the Tapo: the last minute, for replays
     threading.Thread(target=_tapo_recorder, args=("sub",), daemon=True).start()
     threading.Thread(target=_tapo_motion, daemon=True).start()    # the Tapo: movement at the flap
+    threading.Thread(target=_iptv_loop, daemon=True).start()      # Live TV: channels and guide, every 6 hours
+    threading.Thread(target=_pp_warm, daemon=True).start()        # provider pages (Netflix, Prime Video...), every 3 hours
     srv = ThreadingHTTPServer(("0.0.0.0", CFG["port"]), Handler)
     print(f"[ember-feed] listening on :{CFG['port']}", flush=True)
     srv.serve_forever()

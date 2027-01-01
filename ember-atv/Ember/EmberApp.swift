@@ -34,6 +34,7 @@ struct RootView: View {
     @EnvironmentObject var notices: Notices
     @Environment(\.scenePhase) private var phase
     @State private var lastCrash: [String]?
+    @State private var testProvider: ProviderKey?
 
     private var inviteTitle: String {
         guard let inv = notices.invite else { return "" }
@@ -94,11 +95,24 @@ struct RootView: View {
             }
             Button("Not now", role: .cancel) { notices.invite = nil }
         } message: { Text("Watch together: same picture, pause and skips on both.") }
+        .fullScreenCover(item: $testProvider) { k in
+            NavigationStack {
+                ProviderPage(key: k, tile: nil)
+                    .navigationDestination(for: Meta.self) { m in DetailView(meta: m) }
+            }
+            .environmentObject(store).environmentObject(notices)
+        }
         .fullScreenCover(item: $store.playing) { s in
             PlayerScreen(session: s).environmentObject(store).environmentObject(notices)
                 .overlay { NoticeOverlay().environmentObject(notices) }
         }
         .task {
+            // the build's own check of the service pages: straight into one, with sample titles, no lucapi
+            let args = ProcessInfo.processInfo.arguments
+            if let i = args.firstIndex(of: "-uitest-provider"), i + 1 < args.count, let k = ProviderKey(rawValue: args[i + 1]) {
+                testProvider = k
+                return
+            }
             // the build's own player test (EmberUITests): straight into the player with the test video, no lucapi
             if ProcessInfo.processInfo.arguments.contains("-uitest-player"),
                let url = Bundle.main.url(forResource: "ember-test", withExtension: "mp4") {

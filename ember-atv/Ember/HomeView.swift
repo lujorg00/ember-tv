@@ -69,7 +69,9 @@ struct HomeView: View {
             .modifier(BackToTop(focus: $focusKey, topKey: { store.cw.first.map { "cw|\($0.id)" } ?? store.rows.first.flatMap { r in r.metas.first.map { "\(r.id)|\($0.id)" } } }))
             .environment(\.focusMemory, $focusKey)
             .navigationDestination(for: Meta.self) { m in DetailView(meta: m) }
-            .navigationDestination(for: Tile.self) { t in TilePage(tile: t, type: "") }
+            .navigationDestination(for: Tile.self) { t in
+                if let k = ProviderKey.of(t.title) { ProviderPage(key: k, tile: t) } else { TilePage(tile: t, type: "") }
+            }
         }
         .rememberFocus($focusKey, last: $lastKey, depth: path.count)
         .onChange(of: store.homeTick) { _, _ in
