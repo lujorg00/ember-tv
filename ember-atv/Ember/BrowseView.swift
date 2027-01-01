@@ -36,7 +36,9 @@ struct BrowseView: View {
           }.tabRoot()
             .environment(\.focusMemory, $focusKey)
             .navigationDestination(for: Meta.self) { m in DetailView(meta: m) }
-            .navigationDestination(for: Tile.self) { t in TilePage(tile: t, type: type) }
+            .navigationDestination(for: Tile.self) { t in
+                if let k = ProviderKey.of(t.title) { ProviderPage(key: k, tile: t) } else { TilePage(tile: t, type: type) }
+            }
         }
         .rememberFocus($focusKey, last: $lastKey, depth: path.count)
         .task {

@@ -76,4 +76,29 @@ final class PlayerUITests: XCTestCase {
         shot("23 after jumping")
         app.terminate()
     }
+
+    /// The service pages (Netflix, Prime Video...): the opening, the page, and moving down and along the rows.
+    func testProviderPages() {
+        for key in ["netflix", "prime", "disney", "iplayer", "itvx", "channel4"] {
+            let app = XCUIApplication()
+            app.launchArguments = ["-uitest-provider", key]
+            app.launch()
+            wait(0.9)
+            shot("\(key) 1 opening")
+            wait(4)
+            shot("\(key) 2 page")
+            remote.press(.down)
+            wait(1.5)
+            shot("\(key) 3 first row")
+            remote.press(.down)
+            wait(1.5)
+            shot("\(key) 4 second row")
+            remote.press(.right)
+            wait(0.5)
+            remote.press(.right)
+            wait(1.5)
+            shot("\(key) 5 along the row")
+            app.terminate()
+        }
+    }
 }
