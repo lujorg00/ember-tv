@@ -37,6 +37,7 @@ ember-feed: the small service on lucapi that feeds Ember on the TV.
   GET /picks/<code>/manifest.json -> "Ember picks", the picker as a Stremio addon for Omni and friends
   GET /browse/tiles -> your lists sorted into boxes (tiles), Home rows and the hero list
   GET /browse/cat/<tile>?type=&skip= -> a tile's titles; /browse/<kind>/<id> -> the old TMDB tiles
+  GET /oscars[?refresh=1] -> the Oscar Nominations row: what it found (and any trouble)
   GET /live/list.m3u?group=&ch= -> the group's channels as a playlist for the PC's player (Up/Down change channel)
   GET /provider/<netflix|prime|disney|iplayer|itvx|channel4|hbomax|appletv|now|paramount> -> that service's home page, in its own app's row order
   GET /health       -> "ok"
@@ -4425,6 +4426,9 @@ def _oscar_parse(wikitext):
         elif t.startswith("*") and cells:
             cells[-1].append(t)
     films = {}
+    if not heads or len(heads) != len(cells):
+        cells_all = [ln for c in cells for ln in c] or [ln.strip() for ln in sec.split("\n") if ln.strip().startswith("*")]
+        heads, cells = ["Best Picture"] + ["Other"] * 1, [cells[0] if cells else [], cells_all[len(cells[0]) if cells else 0:]]
     for cat, lines in zip(heads, cells):
         if _OSCAR_SKIP.search(cat):
             continue
@@ -4459,6 +4463,7 @@ def _oscar_build():
             _oscar["error"] = f"Wikipedia: {e}"
             continue
         films = _oscar_parse(wt)
+        _oscar["tried"] = _oscar.get("tried", {}) | {page: {"chars": len(wt), "films": len(films)}}
         if len(films) < 8:
             continue            # not announced yet
         out = []
@@ -5877,6 +5882,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(service_popular(parts[2], 15, "US"))
                 else:
                     self._json(toplist(parts[2], cid, (q.get("aio") or ["0"])[0] == "1"))
+            elif path == "/oscars":
+                # the Oscar row: which ceremony, how many films, how many you haven't watched, and any trouble
+                if q.get("refresh", [""])[0] == "1":
+                    threading.Thread(target=_oscar_build, daemon=True).start()
+                self._json({"name": _oscar["name"], "films": len(_oscar["films"]), "unwatched": len(oscar_unwatched()),
+                            "checked": _oscar["at"], "error": _oscar["error"], "pages": _oscar.get("tried", {}),
+                            "titles": [m["name"] for m in oscar_unwatched()][:60]})
             elif path == "/screensaver":
                 self._json(screensaver(self._base()))
             elif re.fullmatch(r"/addon/catalog/(movie|series)/ember-col-[^/]+\.json", path):
