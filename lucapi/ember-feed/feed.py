@@ -3097,7 +3097,7 @@ def _wikidata_logo(article):
             for c in e.get("claims", {}).get("P154", []):
                 f = c.get("mainsnak", {}).get("datavalue", {}).get("value")
                 if f:
-                    return "https://commons.wikimedia.org/wiki/Special:FilePath/" + urllib.parse.quote(f.replace(" ", "_")) + "?width=500"
+                    return "https://commons.wikimedia.org/wiki/Special:FilePath/" + urllib.parse.quote(f.replace(" ", "_")) + "?width=1600"
         return ""
     try:
         return cached(f"wikilogo:{article}", 30 * 24 * 3600, get)
@@ -5053,7 +5053,7 @@ def _pp_logo(key):
     try:
         for x in _tmdb("/watch/providers/tv", watch_region="GB").get("results", []):
             if x.get("provider_id") == _pp_provider(key, "tv"):
-                return _img(x.get("logo_path"), "w300")
+                return _img(x.get("logo_path"), "original")
     except Exception:
         pass
     return ""

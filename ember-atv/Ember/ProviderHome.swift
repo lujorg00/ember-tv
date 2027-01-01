@@ -270,6 +270,7 @@ struct ProviderPage: View {
                     .zIndex(10)
             }
         }
+        .opacity(store.playing == nil ? 1 : 0)       // the page isn't drawn at all while something plays over it
         .ignoresSafeArea()
         .toolbar(.hidden, for: .tabBar)
         .task {
@@ -284,6 +285,7 @@ struct ProviderPage: View {
                 try? await Task.sleep(nanoseconds: 9_000_000_000)
                 if Task.isCancelled { return }
                 if heroButton == nil && inRows { continue }
+                if store.playing != nil { continue }        // nothing moves behind the player
                 let next = (heroIdx + 1) % model.hero.count
                 _ = await ImageStore.shared.load(optional: model.hero[next].hd ?? model.hero[next].meta.backdropURL)
                 withAnimation(.easeInOut(duration: 0.8)) { heroIdx = next }
@@ -313,7 +315,7 @@ struct ProviderPage: View {
     @ViewBuilder private var background: some View {
         ZStack {
             LinearGradient(colors: [look.bg2 ?? look.bg, look.bg], startPoint: .top, endPoint: .bottom)
-            if key == .disney, let c = current {
+            if key == .disney, store.playing == nil, let c = current {
                 // Disney+ takes the banner's colours into the whole page
                 RemoteImage(url: c.meta.backdropURL) { Color.clear }
                     .frame(width: 1920, height: 1080).clipped()
