@@ -13,7 +13,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: ember-atv
+  group: ember-atv-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
