@@ -104,7 +104,7 @@ function lvRuler(page) {
 function lvRow(page, ch) {
   const now = lvNow();
   const row = h(`<div class="lv-row" data-ch="${ch.id}">
-    <button class="lv-ch" title="Watch ${esc(ch.name)} live">${ch.num ? `<b>${ch.num}</b>` : ""}${ch.logo ? `<img src="${esc(ch.logo)}" alt="" loading="lazy" onerror="this.remove()">` : ""}<span>${esc(ch.name)}</span>${LV.favs.has(ch.id) ? `<i class="lv-star">★</i>` : ""}</button>
+    <button class="lv-ch${ch.logo ? " has-logo" : ""}" title="Watch ${esc(ch.name)} live">${ch.num ? `<b>${ch.num}</b>` : ""}${ch.logo ? `<img src="${esc(ch.logo)}" alt="${esc(ch.name)}" loading="lazy" onerror="this.parentElement.classList.remove('has-logo'); this.remove()">` : ""}<span>${esc(ch.name)}</span>${LV.favs.has(ch.id) ? `<i class="lv-star">★</i>` : ""}</button>
     <div class="lv-lane" style="width:${LV.hours * 60 * LV_PXM}px"></div></div>`);
   $(".lv-ch", row).onclick = () => lvPlay(ch);
   $(".lv-ch", row).addEventListener("focus", () => lvSelect(page, row.querySelector(".lv-prog.now") || null, ch));
@@ -151,7 +151,7 @@ async function lvSelect(page, b, chOnly) {
   info.querySelectorAll(".lv-watch").forEach(x => x.onclick = () => lvPlay(ch));
   info.querySelectorAll(".lv-start").forEach(x => x.onclick = () => lvCatchup(ch, p));
   $(".lv-fav", info).onclick = () => lvFav(page, ch);
-  $(".lv-card", page).innerHTML = `${ch.logo ? `<img src="${esc(ch.logo)}" alt="" onerror="this.remove()">` : ""}<span class="lv-live"><i></i>${p && p.s <= now && p.e > now ? "LIVE" : "CHANNEL"}</span><b>${esc(ch.name)}${p ? " · " + esc(p.t) : ""}</b>`;
+  lvCard(page, ch, p);
   // the programme's description, from lucapi (the guide grid leaves it out to stay small)
   if (p) {
     const k = `${ch.id}:${p.s}`;
@@ -204,6 +204,51 @@ function lvTick(page) {
   if (now - LV.from > (LV.hours - 2) * 3600) lvLoad(page, true);      // keep the window ahead of now
 }
 
+// ---------------------------------------------------------------- the preview
+// The channel you're on plays in the box at the top right (muted), a moment after you stop on it, as on Sky.
+// Your provider allows very few connections, so there's only ever one preview, and it stops before you watch.
+LV.preview = null; LV.previewCh = null;
+function lvCard(page, ch, p) {
+  const card = $(".lv-card", page);
+  const now = lvNow();
+  if (!card.querySelector("video")) {
+    card.innerHTML = `<video muted playsinline></video><div class="lv-card-logo"></div>
+      <span class="lv-live"><i></i><em>CHANNEL</em></span><span class="lv-mute">Muted preview · click to watch</span><b></b>`;
+    card.onclick = () => LV.sel && lvPlay(LV.sel.ch);
+  }
+  $(".lv-card-logo", card).innerHTML = ch.logo ? `<img src="${esc(ch.logo)}" alt="" onerror="this.remove()">` : `<span>${esc(ch.name)}</span>`;
+  $(".lv-live em", card).textContent = p && p.s <= now && p.e > now ? "LIVE" : "CHANNEL";
+  $("b", card).textContent = ch.name + (p ? " · " + p.t : "");
+  clearTimeout(LV.previewT);
+  if (LV.previewCh === ch.id) return;
+  card.classList.remove("playing");
+  LV.previewT = setTimeout(() => lvPreview(page, ch), 800);
+}
+function lvPreviewStop() {
+  clearTimeout(LV.previewT);
+  if (LV.preview) { try { LV.preview.pause(); LV.preview.unload(); LV.preview.detachMediaElement(); LV.preview.destroy(); } catch (e) {} }
+  LV.preview = null; LV.previewCh = null;
+}
+function lvPreview(page, ch) {
+  if (!page.isConnected || document.body.classList.contains("playing") || !window.mpegts || !mpegts.isSupported()) return;
+  lvPreviewStop();
+  const card = $(".lv-card", page), video = $("video", card);
+  LV.previewCh = ch.id;
+  const pl = mpegts.createPlayer({ type: "mpegts", isLive: true, url: `${feed()}/live/preview/${ch.id}.ts` },
+    { enableWorker: false, liveBufferLatencyChasing: true, lazyLoad: false, autoCleanupSourceBuffer: true });
+  LV.preview = pl;
+  pl.attachMediaElement(video);
+  pl.on(mpegts.Events.ERROR, () => { card.classList.remove("playing"); });
+  video.onplaying = () => { if (LV.previewCh === ch.id) card.classList.add("playing"); };
+  pl.load();
+  Promise.resolve(pl.play()).catch(() => {});
+  // leaving the guide (or starting to watch) ends it
+  clearInterval(LV.previewWatch);
+  LV.previewWatch = setInterval(() => {
+    if (!page.isConnected || document.body.classList.contains("playing")) { lvPreviewStop(); clearInterval(LV.previewWatch); }
+  }, 1000);
+}
+
 // ---------------------------------------------------------------- playing
 
 async function lvPlay(ch) {
@@ -228,9 +273,11 @@ async function lvCatchup(ch, p) {
 }
 
 async function lvStart(url, title, live) {
+  // the preview's connection goes first (the provider may only allow one)
+  if (LV.preview) { lvPreviewStop(); fetch(`${feed()}/live/preview/stop`).catch(() => {}); await new Promise(r => setTimeout(r, 900)); }
   const embed = store.get("playMode", "window") === "window";
   const opts = [`ember-feed=${feed()}`, `ember-device=${deviceName().replace(/,/g, " ")}`, `ember_osc-next=no`,
-    `ember_osc-light=${store.get("light", "0") === "1" ? "yes" : "no"}`, `ember_osc-live=${live && !TV ? "yes" : "no"}`].join(",");
+    `ember_osc-light=${store.get("light", "0") === "1" ? "yes" : "no"}`, `ember_osc-live=${live && !TV ? "yes" : "no"}`, `ember_osc-feed=${feed()}`].join(",");
   try {
     await invoke("play", { url, start: 0, embed, passthrough: store.get("passthrough", "0") === "1", opts, title: live && !TV ? "" : title });
     toast(live ? `${title}${TV ? "" : "  ·  Up / Down change channel, Esc comes back"}` : `${title}  ·  Esc comes back`, 5000);
@@ -242,6 +289,9 @@ async function lvStart(url, title, live) {
       clearInterval(watching);
       document.body.classList.remove("playing");
       sky.pause(false);
+      // back in the guide: the preview picks up again
+      const page = document.querySelector(".live");
+      if (page && LV.sel) lvCard(page, LV.sel.ch, LV.sel.p);
     }, 2000);
   } catch (e) { toast("Couldn't start the player: " + e); }
 }

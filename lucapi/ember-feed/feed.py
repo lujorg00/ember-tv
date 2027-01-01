@@ -5377,6 +5377,51 @@ def iptv_m3u(group="all", start_ch=None):
         lines.append(f"{base}/live/{u}/{p}/{r['id']}.ts")
     return "\n".join(lines) + "\n"
 
+
+# The guide's live preview: the channel's stream passed through to Ember's page (the page can't fetch the provider
+# itself, and this keeps your login off the page). One at a time: your provider allows so few connections that a new
+# preview, or leaving the guide, ends the last one.
+_preview = {"gen": 0}
+
+
+def iptv_preview_stream(handler, sid):
+    x = _xt()
+    base = x["server"].rstrip("/")
+    u, p = urllib.parse.quote(x["user"]), urllib.parse.quote(x["pass"])
+    _preview["gen"] += 1
+    me = _preview["gen"]
+    time.sleep(0.4)                  # lets the last preview's connection close first
+    if me != _preview["gen"]:
+        handler.send_response(409); handler.end_headers(); return
+    req = urllib.request.Request(f"{base}/live/{u}/{p}/{int(sid)}.ts", headers={"User-Agent": "VLC/3.0.20 LibVLC/3.0.20"})
+    try:
+        up = urllib.request.urlopen(req, timeout=15)
+    except Exception as e:
+        handler.send_response(502); handler.end_headers()
+        print(f"[ember-feed] preview {sid}: the provider said no ({type(e).__name__})", flush=True)
+        return
+    handler.send_response(200)
+    handler.send_header("Content-Type", "video/mp2t")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Access-Control-Allow-Origin", "*")
+    handler.end_headers()
+    started = time.time()
+    try:
+        while me == _preview["gen"] and time.time() - started < 1800:
+            chunk = up.read(64 * 1024)
+            if not chunk:
+                break
+            handler.wfile.write(chunk)
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        pass                          # the page moved on
+    finally:
+        up.close()
+
+
+def iptv_preview_stop():
+    _preview["gen"] += 1
+    return {"stopped": True}
+
 def iptv_fav_toggle(sid):
     f = _iptv_favs()
     f = [i for i in f if i != sid] if sid in f else f + [sid]
@@ -5626,6 +5671,10 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(iptv_nownext([int(i) for i in q.get("ids", "").split(",") if i.isdigit()]))
                 elif path == "/live/favourites":
                     self._json({"favourites": _iptv_favs()})
+                elif re.fullmatch(r"/live/preview/\d+\.ts", path):
+                    iptv_preview_stream(self, int(path.split("/")[3][:-3]))
+                elif path == "/live/preview/stop":
+                    self._json(iptv_preview_stop())
                 elif path == "/live/list.m3u":
                     body = iptv_m3u(q.get("group", "all"), int(q["ch"]) if q.get("ch", "").isdigit() else None).encode()
                     self.send_response(200)

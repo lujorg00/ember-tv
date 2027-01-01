@@ -7,8 +7,9 @@
 local mp = require "mp"
 local msg = require "mp.msg"
 local options = require "mp.options"
+local utils = require "mp.utils"
 
-local opts = { next = false, accent = "F0A04B", statefile = "", fsfile = "", fs = false, light = false, live = false }
+local opts = { next = false, accent = "F0A04B", statefile = "", fsfile = "", fs = false, light = false, live = false, feed = "" }
 options.read_options(opts, "ember_osc")
 
 local ICON, FONT = "modernz-icons", "Segoe UI"
@@ -419,6 +420,56 @@ local function button(x, y, size, name, fn, active)
     hit(x - h2, y - h2, x + h2, y + h2, fn)
 end
 
+
+-- Live TV, as Sky does it: no seek bar (a live channel has no end to count down to). Instead: LIVE, what's on, its
+-- times, how far through it the broadcast is, and what's next. Fetched from lucapi for the channel playing now.
+local live_now, live_next, live_ch = nil, nil, nil
+local function live_fetch()
+    if not opts.live or opts.feed == "" then return end
+    local path = mp.get_property("path", "") or ""
+    local id = path:match("/(%d+)%.ts") or path:match("/(%d+)%.m3u8")
+    if not id then return end
+    if id ~= live_ch then live_now, live_next = nil, nil end
+    live_ch = id
+    mp.command_native_async({ name = "subprocess", args = { "curl", "-s", "-m", "8", opts.feed .. "/live/nownext?ids=" .. id },
+        playback_only = false, capture_stdout = true, capture_stderr = true }, function(ok, r)
+        if not (r and r.status == 0 and r.stdout) then return end
+        local j = utils.parse_json(r.stdout)
+        local items = j and j[id]
+        if type(items) == "table" then live_now, live_next = items[1], items[2] end
+    end)
+end
+if opts.live then
+    mp.register_event("file-loaded", live_fetch)
+    mp.add_periodic_timer(60, live_fetch)
+end
+local function hm(t) return os.date("%H:%M", t) end
+function draw_live_bar(M)
+    local by = H - 96 * S
+    local x1, x2 = M + 6 * S, W - M - 6 * S
+    -- LIVE, with its red dot
+    rrect(x1, by - 14 * S, 74 * S, 28 * S, 14 * S, "000000", "60")
+    circle(x1 + 16 * S, by, 5 * S, "365AFF", "00")
+    text(x1 + 46 * S, by, 5, 15 * S, "LIVE", { bold = true, c = "6B8AFF" })
+    local now = os.time()
+    local p = live_now
+    if p and p.s and p.e and p.e > p.s and now < p.e then
+        local f = math.max(0, math.min(1, (now - p.s) / (p.e - p.s)))
+        local tx = x1 + 90 * S
+        text(tx, by - 24 * S, 4, 20 * S, clean(p.t or ""), { bold = true })
+        text(tx, by - 2 * S, 4, 15 * S, hm(p.s) .. " – " .. hm(p.e) .. "    " .. math.max(1, math.floor((p.e - now) / 60)) .. " min left", { c = "D0D0D0" })
+        local bx1, bx2 = tx, x2 - 330 * S
+        rrect(bx1, by + 16 * S, bx2 - bx1, 5 * S, 2.5 * S, "FFFFFF", "B8")
+        rrect(bx1, by + 16 * S, (bx2 - bx1) * f, 5 * S, 2.5 * S, ACCENT, "00")
+        if live_next and live_next.t then
+            text(x2, by - 12 * S, 6, 15 * S, "next", { c = ACCENT })
+            text(x2, by + 10 * S, 6, 16 * S, clean(live_next.t) .. "  " .. hm(live_next.s or 0), { c = "E0E0E0" })
+        end
+    else
+        text(x1 + 90 * S, by, 4, 17 * S, "Up / Down: change channel", { c = "D0D0D0" })
+    end
+end
+
 local function render()
     local d = mp.get_property_native("osd-dimensions") or {}
     W, H = d.w or 0, d.h or 0
@@ -457,6 +508,9 @@ local function render()
     -- top left: back to Ember
     button(M + 18 * S, 46 * S, 30 * S, "back", function() mp.commandv("quit") end)
 
+    if opts.live then
+        draw_live_bar(M)
+    else
     -- seek bar, with the time left at its right
     local pos, dur = mp.get_property_number("time-pos", 0), mp.get_property_number("duration", 0)
     local by = H - 96 * S
@@ -480,16 +534,19 @@ local function render()
     end
     bars.seek = { x1 = x1, x2 = x2 }
     hit(x1 - 6 * S, by - 14 * S, x2 + 6 * S, by + 14 * S, function() drag = "seek"; set_from_mouse(false) end)
+    end
 
     -- controls row
     local ry = H - 46 * S
     local x = M + 18 * S
     button(x, ry, 30 * S, paused and "play" or "pause", function() mp.commandv("cycle", "pause") end)
     x = x + 56 * S
-    button(x, ry, 34 * S, "back10", function() mp.commandv("seek", "-10", "relative", "exact") end)
-    x = x + 52 * S
-    button(x, ry, 34 * S, "fwd10", function() mp.commandv("seek", "10", "relative", "exact") end)
-    x = x + 54 * S
+    if not opts.live then   -- live TV: no jumping about in a programme that's still being broadcast
+        button(x, ry, 34 * S, "back10", function() mp.commandv("seek", "-10", "relative", "exact") end)
+        x = x + 52 * S
+        button(x, ry, 34 * S, "fwd10", function() mp.commandv("seek", "10", "relative", "exact") end)
+        x = x + 54 * S
+    end
     local muted = mp.get_property_native("mute")
     local vol = mp.get_property_number("volume", 100)
     button(x, ry, 28 * S, (muted or vol == 0) and "muted" or "volume", function() mp.commandv("cycle", "mute") end)
@@ -670,7 +727,8 @@ if opts.live then
     end
     for _, k in ipairs({ "UP", "PGUP", "CHANNEL_UP" }) do mp.add_forced_key_binding(k, "ember_live_up_" .. k, ch(-1), { repeatable = true }) end
     for _, k in ipairs({ "DOWN", "PGDWN", "CHANNEL_DOWN" }) do mp.add_forced_key_binding(k, "ember_live_down_" .. k, ch(1), { repeatable = true }) end
-    mp.register_event("file-loaded", function()
-        mp.osd_message(mp.get_property("media-title", "") .. "   ·   Up / Down: change channel", 4)
-    end)
+    -- tuning in, or a new channel: the banner (channel, what's on, what's next) comes up for a few seconds, as on Sky
+    mp.register_event("file-loaded", function() if ember_poke then ember_poke() end end)
 end
+
+ember_poke = poke     -- for the live banner above (it comes up by itself when a channel starts)
