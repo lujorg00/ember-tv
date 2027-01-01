@@ -5884,7 +5884,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(toplist(parts[2], cid, (q.get("aio") or ["0"])[0] == "1"))
             elif path == "/oscars":
                 # the Oscar row: which ceremony, how many films, how many you haven't watched, and any trouble
-                if q.get("refresh", [""])[0] == "1":
+                if "refresh=1" in (urllib.parse.urlparse(self.path).query or ""):
                     threading.Thread(target=_oscar_build, daemon=True).start()
                 self._json({"name": _oscar["name"], "films": len(_oscar["films"]), "unwatched": len(oscar_unwatched()),
                             "checked": _oscar["at"], "error": _oscar["error"], "pages": _oscar.get("tried", {}),
