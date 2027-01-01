@@ -1237,6 +1237,8 @@ async function showBrowse(type) {
   const mine = lists.filter(c => c.type === type), theirs = aio.filter(c => c.type === type);
   const find = (re, ...pools) => { for (const p of pools) { const c = p.find(x => re.test((x.name || "").trim())); if (c) return c; } return null; };
   const plan = [
+    // the Oscar nominations, until you've watched them all (lucapi leaves out the ones you have)
+    { name: "*Oscar* Nominations", cat: type === "movie" ? { type: "movie", id: "ember-col-oscars", name: "Oscar Nominations" } : null },
     { name: "Trending Today", cat: find(/trending/i, mine, theirs) },
     { name: `New ${kind} For You`, cat: find(/^new .*for you/i, mine) },
     { name: "Recommended For You", cat: mine.find(isAllTime) || null },
