@@ -282,17 +282,22 @@ function restorePage(page, where) {
   return true;
 }
 function go(page, ...args) {
+  // a streaming service's tile opens that service's own page (provider.js); its "All … titles" opens the plain list
+  if (page === "tile" && typeof providerKey === "function" && providerKey(args[2]) && !args[6]) page = "provider";
+  document.body.classList.remove("in-prov");
   document.querySelectorAll(".nav").forEach(b => b.classList.toggle("on", b.dataset.page === page));
   keepPage();
   if (page === "home" && !args.length) navStack.length = 0;   // Home is the bottom: Back never goes past it
   navStack.push([page, args]);
   if (navStack.length > 30) navStack.shift();
   if (KEEP.has(page) && !args.length && restorePage(page, false)) return;
-  const fn = page === "title" ? showTitle : page === "tile" ? showTile : pages[page];
+  const fn = page === "title" ? showTitle : page === "tile" ? showTile
+    : page === "provider" ? (kind, id, title, image) => showProvider(providerKey(title), title, image) : pages[page];
   $("#view").scrollTop = 0;
   fn(...args);
 }
 function back() {
+  document.body.classList.remove("in-prov");
   navStack.pop();
   const prev = navStack[navStack.length - 1] || ["home", []];
   if (KEEP.has(prev[0])) {
@@ -1154,6 +1159,7 @@ async function showSearch(q = "") {
     const term = input.value.trim(); const my = ++gen;
     if (term.length < 2) { out.innerHTML = ""; return; }
     const enc = encodeURIComponent(term);
+    const liveP = typeof liveSearch === "function" ? liveSearch(term).catch(() => null) : Promise.resolve(null);   // Live TV: channels and what's on
     const [s, m] = await Promise.all(["series", "movie"].map(t =>
       getJson(`${CINEMETA}/catalog/${t}/top/search=${enc}.json`).then(j => (j.metas || []).map(x => ({ ...x, type: t }))).catch(() => [])));
     if (my !== gen) return;
@@ -1174,9 +1180,10 @@ async function showSearch(q = "") {
         else smartSlot.remove();
         if (!s.length && !m.length && !(r.metas || []).length) out.appendChild(h(`<div class="empty">Nothing found for “${esc(term)}”.</div>`));
       }).catch(() => smartSlot.remove());
-    } else if (!s.length && !m.length) { out.appendChild(h(`<div class="empty">Nothing found for “${esc(term)}”.</div>`)); return; }
+    } else if (!s.length && !m.length) { const lb = await liveP; if (my !== gen) return; if (lb) out.appendChild(lb); else out.appendChild(h(`<div class="empty">Nothing found for “${esc(term)}”.</div>`)); return; }
     if (s.length) out.appendChild(row("Series", s, "series"));
     if (m.length) out.appendChild(row("Films", m, "movie"));
+    liveP.then(b => { if (b && my === gen) out.appendChild(b); });
     navStack[navStack.length - 1][1] = [term];
   };
   input.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, input.value.trim().includes(" ") ? 800 : 350); });

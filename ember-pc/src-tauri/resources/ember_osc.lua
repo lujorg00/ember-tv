@@ -8,7 +8,7 @@ local mp = require "mp"
 local msg = require "mp.msg"
 local options = require "mp.options"
 
-local opts = { next = false, accent = "F0A04B", statefile = "", fsfile = "", fs = false, light = false }
+local opts = { next = false, accent = "F0A04B", statefile = "", fsfile = "", fs = false, light = false, live = false }
 options.read_options(opts, "ember_osc")
 
 local ICON, FONT = "modernz-icons", "Segoe UI"
@@ -657,3 +657,20 @@ mp.observe_property("sub-scale", "number", function() draw_sub() end)
 mp.observe_property("osd-dimensions", "native", function() draw_sub() end)
 
 msg.info("Ember controls loaded")
+
+
+-- Live TV: the playlist is the group's channels (the one you chose first); Up/Down, Page Up/Down and Channel +/- step
+-- through them, and the channel's name shows as it changes.
+if opts.live then
+    mp.set_property("loop-playlist", "inf")
+    local function ch(step)
+        return function()
+            mp.command(step > 0 and "playlist-next force" or "playlist-prev force")
+        end
+    end
+    for _, k in ipairs({ "UP", "PGUP", "CHANNEL_UP" }) do mp.add_forced_key_binding(k, "ember_live_up_" .. k, ch(-1), { repeatable = true }) end
+    for _, k in ipairs({ "DOWN", "PGDWN", "CHANNEL_DOWN" }) do mp.add_forced_key_binding(k, "ember_live_down_" .. k, ch(1), { repeatable = true }) end
+    mp.register_event("file-loaded", function()
+        mp.osd_message(mp.get_property("media-title", "") .. "   ·   Up / Down: change channel", 4)
+    end)
+end
