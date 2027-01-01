@@ -334,6 +334,7 @@ struct ProviderPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 Color.clear.frame(height: 560)
                 heroButtons(for: focusedItem ?? current).padding(.leading, left)
+                    .opacity(inRows ? 0 : 1).animation(.easeInOut(duration: 0.3), value: inRows)
                 Color.clear.frame(height: 60)
             }
             .frame(height: 740, alignment: .top)
