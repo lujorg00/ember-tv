@@ -217,6 +217,7 @@ struct ProviderPage: View {
     @State private var heroIdx = 0
     @State private var focusedItem: ProviderMeta?      // Prime: the banner follows the tile you're on
     @State private var inRows = false                  // the focus has gone below the banner
+    @State private var focusRow = -1
     @FocusState private var heroButton: Int?
 
     private var look: ProviderLook { ProviderLook.of(key) }
@@ -233,13 +234,16 @@ struct ProviderPage: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Color.clear.frame(height: 0).id("top")
                         heroBlock
-                        ForEach(model.rows) { row in
+                        ForEach(Array(model.rows.enumerated()), id: \.element.id) { i, row in
                             ProviderRowView(row: row, look: look, left: left, onFocus: { item in
                                 focusedItem = item
+                                focusRow = i
                                 if !inRows { withAnimation(.easeInOut(duration: 0.35)) { inRows = true } }
                                 withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo(row.id, anchor: rowAnchor) }
                             })
                             .id(row.id)
+                            .opacity(look.hero == .follow && inRows && i < focusRow ? 0 : 1)
+                            .animation(.easeInOut(duration: 0.35), value: focusRow)
                         }
                         if model.rows.isEmpty && !model.failed {
                             ProgressView().tint(look.accent).frame(maxWidth: .infinity).padding(.top, 80)
@@ -254,7 +258,7 @@ struct ProviderPage: View {
                 .scrollClipDisabled()
                 .onChange(of: heroButton) { _, b in
                     if b != nil {
-                        withAnimation(.easeInOut(duration: 0.35)) { inRows = false }
+                        withAnimation(.easeInOut(duration: 0.35)) { inRows = false; focusRow = -1 }
                         withAnimation(.easeInOut(duration: 0.4)) { proxy.scrollTo("top", anchor: .top) }
                     }
                 }
@@ -292,11 +296,11 @@ struct ProviderPage: View {
         key == .netflix ? (model.logo ?? tile?.logo) : (wordmark ?? model.logo ?? tile?.logo)
     }
 
+    /// Where the row you move to settles: just under the menu (Netflix, Disney+, iPlayer), low down under the
+    /// banner (Prime, whose banner stays), or a third of the way down (the rest).
     private var rowAnchor: UnitPoint {
-        switch key {
-        case .netflix, .disney, .iplayer: return UnitPoint(x: 0, y: 0.14)
-        default: return UnitPoint(x: 0, y: 0.35)
-        }
+        if look.hero == .follow { return UnitPoint(x: 0, y: 0.85) }
+        return UnitPoint(x: 0, y: look.focus == .grow ? 0.24 : 0.33)
     }
 
     private var current: ProviderMeta? {
@@ -640,8 +644,10 @@ struct ProviderPage: View {
     private var emberHint: some View {
         HStack(spacing: 8) {
             Image(systemName: "flame.fill").foregroundStyle(Theme.accent)
-            Text("Back to Ember").font(.ember(17, .semibold)).foregroundStyle(.white.opacity(0.7))
+            Text("Back to Ember").font(.ember(17, .semibold)).foregroundStyle(.white.opacity(0.8))
         }
+        .padding(.horizontal, 14).padding(.vertical, 7)
+        .background(.black.opacity(0.45), in: Capsule())
     }
 
     private func play(_ m: Meta) {
@@ -727,9 +733,10 @@ struct ProviderRowView: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: spacing) {
                         ForEach(Array(row.items.enumerated()), id: \.element.id) { i, item in
-                            ProviderTile(item: item, rank: row.top ? i + 1 : nil, row: row, look: look) {
+                            ProviderTile(item: item, rank: row.top ? i + 1 : nil, row: row, look: look) { w in
                                 onFocus(item)
-                                withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(item.id, anchor: UnitPoint(x: 0.02, y: 0.5)) }
+                                let x = min(1, max(0, (left - 20) / max(1, 1920 - w)))
+                                withAnimation(.easeInOut(duration: 0.3)) { proxy.scrollTo(item.id, anchor: UnitPoint(x: x, y: 0.5)) }
                             }
                             .id(item.id)
                         }
@@ -753,7 +760,7 @@ struct ProviderTile: View {
     let rank: Int?
     let row: ProviderRow
     let look: ProviderLook
-    let focusedNow: () -> Void
+    let focusedNow: (CGFloat) -> Void
 
     var body: some View {
         NavigationLink(value: item.meta) {
@@ -789,7 +796,7 @@ private struct ProviderTileFace: View {
     let rank: Int?
     let row: ProviderRow
     let look: ProviderLook
-    let focusedNow: () -> Void
+    let focusedNow: (CGFloat) -> Void
     @State private var open = false
     @State private var resting = false
 
@@ -807,11 +814,11 @@ private struct ProviderTileFace: View {
     private var landscape: Bool { size.width > size.height }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: -30) {
+        HStack(alignment: look.focus == .grow ? .top : .bottom, spacing: -30) {
             if let rank {
                 OutlinedText(text: "\(rank)", size: size.height * 0.95, font: look.family + "-Black", tracking: -10,
                              color: .white.opacity(0.55), lineWidth: 4)
-                    .offset(y: size.height * 0.06)
+                    .offset(y: look.focus == .grow ? size.height * 0.08 : size.height * 0.06)
             }
             VStack(alignment: .leading, spacing: 10) {
                 picture
@@ -842,10 +849,11 @@ private struct ProviderTileFace: View {
                 }
             }
         }
+        .frame(height: look.focus == .grow ? openSize.height + 96 : nil, alignment: .top)
         .animation(.spring(response: 0.38, dampingFraction: 0.86), value: open)
         .animation(.easeOut(duration: 0.2), value: focused)
         .onChange(of: focused) { _, on in
-            if on { focusedNow() }
+            if on { focusedNow(openSize.width + (rank != nil ? 150 : 0)) }
             guard look.focus == .grow else { return }
             resting = on
             if on {
