@@ -216,7 +216,7 @@ final class LiveModel: ObservableObject, MPVEvents {
         tuneTask?.cancel()
         tuneTask = Task {
             if LiveModel.uitest, let u = Bundle.main.url(forResource: "ember-test", withExtension: "mp4") {
-                core.load(u, start: 0); return
+                core.load(u, start: 0, audio: nil); return
             }
             var path = "/live/play/\(ch.id)"
             if let p = prog { path += "?start=\(p.s)&minutes=\((p.e - p.s) / 60 + 10)" }
@@ -226,7 +226,7 @@ final class LiveModel: ObservableObject, MPVEvents {
             }
             if Task.isCancelled { return }
             core.set("sid", "no")        // no subtitles on live TV unless asked for
-            core.load(u, start: 0)
+            core.load(u, start: 0, audio: nil)
             Diag.log("live: tuned to channel \(ch.num)")
         }
         Task { await describe(ch, prog ?? current(ch)) }
