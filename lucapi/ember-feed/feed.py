@@ -4442,8 +4442,10 @@ def _oscar_parse(wikitext):
         if _OSCAR_SKIP.search(cat):
             continue
         best = bool(re.search(r"best picture", cat, re.I))
+        cat = re.sub(r"^Best ", "Best ", cat.strip())
         seen = set()
         for ln in lines:
+            won = "double-dagger" in ln or "\u2021" in ln     # Wikipedia marks the winners
             # a film is in italics: two quote marks, or five for the winner (names in bold have three)
             for q, target, shown in re.findall(r"(?<!')('{2}|'{5})\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", ln):
                 title = (shown or target).strip().strip("'")
@@ -4451,9 +4453,23 @@ def _oscar_parse(wikitext):
                 if not title or title in seen:
                     continue
                 seen.add(title)
-                n, b = films.get(title, (0, False))
-                films[title] = (n + 1, b or best)
+                f = films.setdefault(title, {"n": 0, "best": False, "cats": [], "won": []})
+                f["n"] += 1
+                f["best"] = f["best"] or best
+                f["cats"].append(cat)
+                if won:
+                    f["won"].append(cat)
     return films
+
+
+# the category a poster leads with: the biggest one the film won, else the biggest it's nominated for
+_OSCAR_ORDER = ["Best Picture", "Best Director", "Best Actor", "Best Actress", "Best Supporting Actor", "Best Supporting Actress",
+                "Best Original Screenplay", "Best Adapted Screenplay", "Best International Feature Film", "Best Animated Feature",
+                "Best Documentary Feature Film", "Best Cinematography", "Best Film Editing"]
+
+
+def _oscar_top(cats):
+    return sorted(cats, key=lambda c: _OSCAR_ORDER.index(c) if c in _OSCAR_ORDER else 99)[0] if cats else ""
 
 
 def _oscar_build():
@@ -4476,7 +4492,8 @@ def _oscar_build():
         if len(films) < 8:
             continue            # not announced yet
         out = []
-        for title, (noms, best) in sorted(films.items(), key=lambda kv: (not kv[1][1], -kv[1][0], kv[0])):
+        for title, f in sorted(films.items(), key=lambda kv: (not kv[1]["best"], -len(kv[1]["won"]), -kv[1]["n"], kv[0])):
+            noms, best = f["n"], f["best"]
             hit = None
             for yr in (year - 1, year - 2, None):
                 try:
@@ -4504,9 +4521,16 @@ def _oscar_build():
                 rt = 0
             if 0 < rt < 50:
                 continue
-            what = f"{noms} Oscar nomination{'s' if noms != 1 else ''}" + (", including Best Picture" if best else "")
+            wins = f["won"]
+            plural = lambda k, w: f"{k} {w}{'s' if k != 1 else ''}"
+            # the banner on its poster: WINNER / NOMINEE, the headline category, then the count
+            m["oscarKind"] = "Oscar winner" if wins else "Oscar nominee"
+            m["oscarTop"] = _oscar_top(wins or f["cats"])
+            m["oscarSub"] = (f"{plural(len(wins), 'win')} · {plural(noms, 'nomination')}" if wins else plural(noms, "nomination"))
+            what = (f"Won {', '.join(wins)}" + (f"; nominated for {', '.join(c for c in f['cats'] if c not in wins)}" if len(wins) < noms else "")
+                    if wins else f"Nominated for {', '.join(f['cats'])}")
             m["description"] = f"{what}. " + (m.get("description") or "")
-            m["oscars"] = {"nominations": noms, "bestPicture": best}
+            m["oscars"] = {"nominations": noms, "bestPicture": best, "categories": f["cats"], "won": wins}
             out.append(m)
         _oscar.update(at=time.time(), name=f"*Oscar* Nominations {year}", films=out, error="")
         print(f"[ember-feed] Oscar nominations {year}: {len(out)} films", flush=True)

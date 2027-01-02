@@ -1180,3 +1180,14 @@ body.in-prov .arrow { display: none; }
 .lv-sprog b { font-size: 17px; }
 .lv-sprog .lv-when { font-family: "Ember Serif", serif; font-style: italic; color: var(--accent); font-size: 18px; }
 .lv-sprog:hover, .lv-sprog.tvf { background: #fff; color: #1A0F08; }
+
+/* the Oscar row: a banner across the foot of each poster (a gold trophy when it won) */
+.poster, .spot-pimg { position: relative; }
+.oband { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 10px 9px; display: flex; flex-direction: column; gap: 1px;
+  background: linear-gradient(transparent, rgba(12,8,4,.78) 38%, rgba(12,8,4,.94)); pointer-events: none; text-align: left; }
+.oband .ok { display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #D8C6A0; }
+.oband.won .ok { color: #F4C95D; }
+.oband b { font-size: 14px; line-height: 1.2; color: #fff; }
+.oband small { font-size: 11.5px; color: rgba(255,255,255,.72); }
+.otro { width: 15px; height: 15px; fill: none; stroke: #F4C95D; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 6px rgba(244,201,93,.6)); }
+.oband.won { box-shadow: inset 0 -3px 0 #F4C95D; }

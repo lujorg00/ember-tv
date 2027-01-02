@@ -418,12 +418,17 @@ function titleArt(m, type) {
   return box;
 }
 
+/** The Oscar row's banner across the foot of a poster: what it won (with a trophy) or was nominated for. */
+const TROPHY = `<svg class="otro" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v4a5 5 0 0 1-10 0z"/><path d="M7 5H4a3 3 0 0 0 3 4M17 5h3a3 3 0 0 1-3 4"/><path d="M12 12v4M8.5 20h7l-1-4h-5z"/></svg>`;
+const oscarBand = (m) => !m.oscarTop ? "" : `<div class="oband${/winner/i.test(m.oscarKind || "") ? " won" : ""}">
+  <span class="ok">${/winner/i.test(m.oscarKind || "") ? TROPHY : ""}${esc(m.oscarKind || "")}</span><b>${esc(m.oscarTop)}</b><small>${esc(m.oscarSub || "")}</small></div>`;
+
 function card(m, type) {
   const p = progress[m.id];
   const yr = (String(m.releaseInfo || m.year || "").match(/\d{4}/) || [""])[0];
   const el = h(`<div class="poster${watchlistIds.has(m.id) ? " bm" : ""}" title="${esc(m.name)}" data-wid="${esc(m.id)}" data-wtype="${esc(m.type || type)}" data-wname="${esc(m.name)}" data-year="${yr}" style="background-image:url('${esc(poster(m))}')">
     ${watchlistIds.has(m.id) ? BOOKMARK : ""}${poster(m) ? "" : `<div class="name">${esc(m.name)}</div>`}${badge(m.id)}
-    ${p ? `<div class="bar"><i style="width:${Math.max(3, Math.min(100, p.progress))}%"></i></div>` : ""}</div>`);
+    ${p ? `<div class="bar"><i style="width:${Math.max(3, Math.min(100, p.progress))}%"></i></div>` : ""}${oscarBand(m)}</div>`);
   el.onclick = () => go("title", m.type || type, m.id, m);
   return el;
 }
@@ -795,7 +800,7 @@ async function continueRow(cwCat) {
 function spotCard(m, type) {
   const t = m.type || type, p = progress[m.id];
   const sp = h(`<div class="spot" data-wid="${esc(m.id)}" data-wtype="${esc(t)}" data-wname="${esc(m.name)}" style="background-image:url('${esc(backdrop(m))}')">
-    <div class="spot-pimg" style="background-image:url('${esc(poster(m))}')"></div>
+    <div class="spot-pimg" style="background-image:url('${esc(poster(m))}')">${oscarBand(m)}</div>
     ${watchlistIds.has(m.id) ? BOOKMARK : ""}${badge(m.id)}
     <div class="spot-in"><span class="spot-k">Top pick</span><div class="spot-t"></div>
       <div class="spot-m">${esc([m.releaseInfo, m.imdbRating && "★ " + m.imdbRating].filter(Boolean).join("  ·  "))}</div>

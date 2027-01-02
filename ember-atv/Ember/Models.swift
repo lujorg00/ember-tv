@@ -70,6 +70,10 @@ struct Meta: Identifiable, Hashable {
     let genres: [String]
     let runtime: String?
     var videos: [Video]
+    // the Oscar row's banner: "Oscar winner" / "Oscar nominee", the headline category, and the count
+    let oscarKind: String?
+    let oscarTop: String?
+    let oscarSub: String?
 
     init(_ j: JSON, type fallback: String = "movie") {
         id = j.str("id") ?? j.str("imdb_id") ?? ""
@@ -83,6 +87,9 @@ struct Meta: Identifiable, Hashable {
         rating = j.str("imdbRating")
         genres = j.strings("genres").isEmpty ? j.strings("genre") : j.strings("genres")
         runtime = j.str("runtime")
+        oscarKind = j.str("oscarKind")
+        oscarTop = j.str("oscarTop")
+        oscarSub = j.str("oscarSub")
         videos = j.arr("videos").compactMap(Video.init).filter { $0.season > 0 }
             .sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }
     }
@@ -100,6 +107,7 @@ struct Meta: Identifiable, Hashable {
         j["imdbRating"] = f.rating ?? rating
         j["genres"] = f.genres.isEmpty ? genres : f.genres
         j["runtime"] = f.runtime ?? runtime
+        j["oscarKind"] = oscarKind; j["oscarTop"] = oscarTop; j["oscarSub"] = oscarSub
         var m = Meta(j, type: type)
         m.videos = f.videos.isEmpty ? videos : f.videos
         return m
