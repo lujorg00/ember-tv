@@ -348,7 +348,7 @@ struct LiveTVView: View {
                         statusChip(ch, p)
                     }
                     if p.s <= m.now && p.e > m.now {
-                        ProgressBar(value: Double(m.now - p.s) / Double(max(1, p.e - p.s))).frame(width: 420)
+                        LiveBar(value: Double(m.now - p.s) / Double(max(1, p.e - p.s))).frame(width: 420)
                     }
                     if let d = m.desc["\(ch.id)|\(p.s)"], !d.isEmpty {
                         Text(d).font(.ember(20)).foregroundStyle(.white.opacity(0.75)).lineLimit(4)
@@ -663,9 +663,9 @@ private struct LiveBanner: View {
                     HStack(spacing: 18) {
                         Text(clock(p.s)).font(.ember(20, .medium)).foregroundStyle(.white.opacity(0.75))
                         if m.catchup == nil {
-                            ProgressBar(value: Double(now - p.s) / Double(max(1, p.e - p.s))).frame(width: 760)
+                            LiveBar(value: Double(now - p.s) / Double(max(1, p.e - p.s))).frame(width: 760)
                         } else {
-                            ProgressBar(value: m.dur > 0 ? m.pos / m.dur : 0).frame(width: 760)
+                            LiveBar(value: m.dur > 0 ? m.pos / m.dur : 0).frame(width: 760)
                         }
                         Text(clock(p.e)).font(.ember(20, .medium)).foregroundStyle(.white.opacity(0.75))
                         if m.catchup == nil {
@@ -694,7 +694,7 @@ private struct LiveBanner: View {
     }
 }
 
-private struct ProgressBar: View {
+private struct LiveBar: View {
     let value: Double
     var body: some View {
         GeometryReader { g in
