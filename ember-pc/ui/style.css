@@ -1181,13 +1181,25 @@ body.in-prov .arrow { display: none; }
 .lv-sprog .lv-when { font-family: "Ember Serif", serif; font-style: italic; color: var(--accent); font-size: 18px; }
 .lv-sprog:hover, .lv-sprog.tvf { background: #fff; color: #1A0F08; }
 
-/* the Oscar row: a banner across the foot of each poster (a gold trophy when it won) */
+/* Oscars: a small gold mark on the poster; the details in a panel when spotlit and on the title's page */
 .poster, .spot-pimg { position: relative; }
-.oband { position: absolute; left: 0; right: 0; bottom: 0; padding: 26px 10px 9px; display: flex; flex-direction: column; gap: 1px;
-  background: linear-gradient(transparent, rgba(12,8,4,.78) 38%, rgba(12,8,4,.94)); pointer-events: none; text-align: left; }
-.oband .ok { display: flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #D8C6A0; }
-.oband.won .ok { color: #F4C95D; }
-.oband b { font-size: 14px; line-height: 1.2; color: #fff; }
-.oband small { font-size: 11.5px; color: rgba(255,255,255,.72); }
-.otro { width: 15px; height: 15px; fill: none; stroke: #F4C95D; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 6px rgba(244,201,93,.6)); }
-.oband.won { box-shadow: inset 0 -3px 0 #F4C95D; }
+.obadge { position: absolute; left: 8px; bottom: 8px; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(14,10,6,.78); box-shadow: 0 0 0 1px rgba(244,201,93,.55), 0 2px 10px rgba(0,0,0,.5); pointer-events: none; }
+.obadge svg { width: 18px; height: 18px; fill: none; stroke: #E9C46A; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.obadge svg .f { fill: #E9C46A; stroke: none; }
+.obadge.won { background: linear-gradient(145deg, #F7D774, #C9962E); box-shadow: 0 0 12px rgba(244,201,93,.55), 0 2px 10px rgba(0,0,0,.5); }
+.obadge.won svg { stroke: #3A2608; } .obadge.won svg .f { fill: #3A2608; }
+.opanel { margin: 12px 0 4px; padding: 12px 14px; max-width: 620px; border-radius: 12px;
+  background: linear-gradient(135deg, rgba(233,196,106,.13), rgba(233,196,106,.04)); box-shadow: inset 0 0 0 1px rgba(233,196,106,.28); }
+.opanel.won { background: linear-gradient(135deg, rgba(244,201,93,.24), rgba(244,201,93,.06)); box-shadow: inset 0 0 0 1px rgba(244,201,93,.5); }
+.oph { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.oph svg { width: 20px; height: 20px; fill: none; stroke: #E9C46A; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.oph svg .f { fill: #E9C46A; stroke: none; }
+.oph b { font-size: 16px; color: #F6E3B0; }
+.oph span { font-family: "Ember Serif", Georgia, serif; font-style: italic; font-size: 15px; color: #C9B58A; margin-left: auto; }
+.ochips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.ochip { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; color: #E8DCC2;
+  background: rgba(255,255,255,.06); box-shadow: inset 0 0 0 1px rgba(233,196,106,.22); }
+.ochip.won { color: #2A1B05; background: linear-gradient(145deg, #F7D774, #D9A93C); box-shadow: none; font-weight: 700; }
+.ochip svg { width: 13px; height: 13px; fill: none; stroke: #2A1B05; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ochip svg .f { fill: #2A1B05; stroke: none; }
