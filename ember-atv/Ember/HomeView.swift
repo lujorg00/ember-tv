@@ -659,6 +659,33 @@ struct WideRow: View {
 }
 
 /// A poster: lifts and catches the light when selected (tvOS's own card effect). Hold to mark it watched.
+/// The Oscar row: a banner across the foot of the poster saying what it won (with a trophy) or was nominated for.
+struct OscarBand: View {
+    let meta: Meta
+    var body: some View {
+        if let top = meta.oscarTop, !top.isEmpty {
+            let won = (meta.oscarKind ?? "").lowercased().contains("winner")
+            let gold = Color(red: 0.96, green: 0.79, blue: 0.36)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    if won { Image(systemName: "trophy.fill").foregroundStyle(gold).shadow(color: gold.opacity(0.7), radius: 6) }
+                    Text((meta.oscarKind ?? "").uppercased()).tracking(1.5)
+                }
+                .font(.ember(13, .bold)).foregroundStyle(won ? gold : Color(red: 0.85, green: 0.78, blue: 0.63))
+                Text(top).font(.ember(18, .bold)).foregroundStyle(.white).lineLimit(2)
+                if let sub = meta.oscarSub { Text(sub).font(.ember(14)).foregroundStyle(.white.opacity(0.75)) }
+            }
+            .padding(.horizontal, 12).padding(.top, 34).padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(LinearGradient(colors: [.clear, Color(red: 0.05, green: 0.03, blue: 0.02).opacity(0.8), Color(red: 0.05, green: 0.03, blue: 0.02).opacity(0.95)],
+                                       startPoint: .top, endPoint: .bottom))
+            .overlay(alignment: .bottom) { if won { gold.frame(height: 3) } }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
 struct PosterCard: View {
     @EnvironmentObject var store: Store
     let meta: Meta
@@ -691,6 +718,7 @@ struct PosterCard: View {
                 if let p = store.progress[meta.id] {
                     VStack { Spacer(); ProgressBar(fraction: p.percent / 100).padding(10) }
                 }
+                OscarBand(meta: meta)
             }
             .frame(width: width, height: width * 1.5)
             .background(Prefetch(meta: meta))

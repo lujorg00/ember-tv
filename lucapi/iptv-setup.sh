@@ -46,7 +46,7 @@ for i in $(seq 1 60); do
   sleep 10
   S=$(curl -s -m 5 localhost:8090/live/status || echo '{}')
   if echo "$S" | python3 -c 'import json,sys; j=json.load(sys.stdin); sys.exit(0 if j.get("refreshed") and not j.get("busy") else 1)' 2>/dev/null; then
-    echo "$S" | python3 -c 'import json,sys; j=json.load(sys.stdin); print(f"Done: {j[\"channels\"]} channels, {j[\"programmes\"]} programmes in the guide.")'
+    echo "$S" | python3 -c 'import json,sys; j=json.load(sys.stdin); print("Done: %s channels, %s programmes in the guide." % (j["channels"], j["programmes"]))'
     exit 0
   fi
   E=$(echo "$S" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("error",""))' 2>/dev/null || true)

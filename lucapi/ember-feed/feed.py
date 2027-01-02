@@ -37,6 +37,7 @@ ember-feed: the small service on lucapi that feeds Ember on the TV.
   GET /picks/<code>/manifest.json -> "Ember picks", the picker as a Stremio addon for Omni and friends
   GET /browse/tiles -> your lists sorted into boxes (tiles), Home rows and the hero list
   GET /browse/cat/<tile>?type=&skip= -> a tile's titles; /browse/<kind>/<id> -> the old TMDB tiles
+  GET /oscars[?refresh=1] -> the Oscar Nominations row: what it found (and any trouble)
   GET /live/list.m3u?group=&ch= -> the group's channels as a playlist for the PC's player (Up/Down change channel)
   GET /provider/<netflix|prime|disney|iplayer|itvx|channel4|hbomax|appletv|now|paramount> -> that service's home page, in its own app's row order
   GET /health       -> "ok"
@@ -4415,22 +4416,36 @@ def _oscar_parse(wikitext):
     # each table: header cells name the categories ({{Academy Awards|Best Picture}} or [[Academy Award for Best Picture|...]]),
     # then the cells below hold their nominees, left to right, row by row
     heads, cells = [], []
+    def head_name(t):
+        c = re.search(r"\{\{Academy Awards\|([^|}]+)", t) or re.search(r"\[\[Academy Award for ([^|\]]+)", t)
+        return c.group(1).strip() if c else re.sub(r"^.*\|", "", t).strip(" '[]")
     for line in sec.split("\n"):
         t = line.strip()
         if t.startswith("!"):
-            c = re.search(r"\{\{Academy Awards\|([^|}]+)", t) or re.search(r"\[\[Academy Award for ([^|\]]+)", t)
-            heads.append(c.group(1).strip() if c else t)
-        elif re.match(r"\|\s*(valign|style|colspan)?.*\|\s*$", t) and not t.startswith("|-") and not t.startswith("|}"):
-            cells.append([])
+            for part in t[1:].split("!!"):            # one or two headers on a line
+                heads.append(head_name(part))
+        elif t.startswith("|") and not t.startswith(("|-", "|}", "|+")):
+            # a new cell: "|", "| valign=top |", or "| ... | * first nominee" on the same line
+            for part in re.split(r"\|\|", t[1:]):
+                cells.append([])
+                rest = part.split("|")[-1].strip() if "|" in part else part.strip()
+                if rest.startswith("*"):
+                    cells[-1].append(rest)
         elif t.startswith("*") and cells:
             cells[-1].append(t)
+    cells = [c for c in cells if c] if len([c for c in cells if c]) == len(heads) else cells
     films = {}
+    if not heads or len(heads) != len(cells):
+        cells_all = [ln for c in cells for ln in c] or [ln.strip() for ln in sec.split("\n") if ln.strip().startswith("*")]
+        heads, cells = ["Best Picture"] + ["Other"] * 1, [cells[0] if cells else [], cells_all[len(cells[0]) if cells else 0:]]
     for cat, lines in zip(heads, cells):
         if _OSCAR_SKIP.search(cat):
             continue
         best = bool(re.search(r"best picture", cat, re.I))
+        cat = re.sub(r"^Best ", "Best ", cat.strip())
         seen = set()
         for ln in lines:
+            won = "double-dagger" in ln or "\u2021" in ln     # Wikipedia marks the winners
             # a film is in italics: two quote marks, or five for the winner (names in bold have three)
             for q, target, shown in re.findall(r"(?<!')('{2}|'{5})\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", ln):
                 title = (shown or target).strip().strip("'")
@@ -4438,9 +4453,23 @@ def _oscar_parse(wikitext):
                 if not title or title in seen:
                     continue
                 seen.add(title)
-                n, b = films.get(title, (0, False))
-                films[title] = (n + 1, b or best)
+                f = films.setdefault(title, {"n": 0, "best": False, "cats": [], "won": []})
+                f["n"] += 1
+                f["best"] = f["best"] or best
+                f["cats"].append(cat)
+                if won:
+                    f["won"].append(cat)
     return films
+
+
+# the category a poster leads with: the biggest one the film won, else the biggest it's nominated for
+_OSCAR_ORDER = ["Best Picture", "Best Director", "Best Actor", "Best Actress", "Best Supporting Actor", "Best Supporting Actress",
+                "Best Original Screenplay", "Best Adapted Screenplay", "Best International Feature Film", "Best Animated Feature",
+                "Best Documentary Feature Film", "Best Cinematography", "Best Film Editing"]
+
+
+def _oscar_top(cats):
+    return sorted(cats, key=lambda c: _OSCAR_ORDER.index(c) if c in _OSCAR_ORDER else 99)[0] if cats else ""
 
 
 def _oscar_build():
@@ -4459,10 +4488,12 @@ def _oscar_build():
             _oscar["error"] = f"Wikipedia: {e}"
             continue
         films = _oscar_parse(wt)
+        _oscar["tried"] = _oscar.get("tried", {}) | {page: {"chars": len(wt), "films": len(films)}}
         if len(films) < 8:
             continue            # not announced yet
         out = []
-        for title, (noms, best) in sorted(films.items(), key=lambda kv: (not kv[1][1], -kv[1][0], kv[0])):
+        for title, f in sorted(films.items(), key=lambda kv: (not kv[1]["best"], -len(kv[1]["won"]), -kv[1]["n"], kv[0])):
+            noms, best = f["n"], f["best"]
             hit = None
             for yr in (year - 1, year - 2, None):
                 try:
@@ -4481,9 +4512,25 @@ def _oscar_build():
             if not ms:
                 continue
             m = ms[0]
-            what = f"{noms} Oscar nomination{'s' if noms != 1 else ''}" + (", including Best Picture" if best else "")
+            if any(x["id"] == m["id"] for x in out):
+                continue
+            # short films (their own categories): left out, whatever the page's layout
+            try:
+                rt = cached(f"oscar-rt:{hit['id']}", 30 * 86400, lambda: _tmdb(f"/movie/{hit['id']}").get("runtime") or 0)
+            except Exception:
+                rt = 0
+            if 0 < rt < 50:
+                continue
+            wins = f["won"]
+            plural = lambda k, w: f"{k} {w}{'s' if k != 1 else ''}"
+            # the banner on its poster: WINNER / NOMINEE, the headline category, then the count
+            m["oscarKind"] = "Oscar winner" if wins else "Oscar nominee"
+            m["oscarTop"] = _oscar_top(wins or f["cats"])
+            m["oscarSub"] = (f"{plural(len(wins), 'win')} · {plural(noms, 'nomination')}" if wins else plural(noms, "nomination"))
+            what = (f"Won {', '.join(wins)}" + (f"; nominated for {', '.join(c for c in f['cats'] if c not in wins)}" if len(wins) < noms else "")
+                    if wins else f"Nominated for {', '.join(f['cats'])}")
             m["description"] = f"{what}. " + (m.get("description") or "")
-            m["oscars"] = {"nominations": noms, "bestPicture": best}
+            m["oscars"] = {"nominations": noms, "bestPicture": best, "categories": f["cats"], "won": wins}
             out.append(m)
         _oscar.update(at=time.time(), name=f"*Oscar* Nominations {year}", films=out, error="")
         print(f"[ember-feed] Oscar nominations {year}: {len(out)} films", flush=True)
@@ -5377,6 +5424,51 @@ def iptv_m3u(group="all", start_ch=None):
         lines.append(f"{base}/live/{u}/{p}/{r['id']}.ts")
     return "\n".join(lines) + "\n"
 
+
+# The guide's live preview: the channel's stream passed through to Ember's page (the page can't fetch the provider
+# itself, and this keeps your login off the page). One at a time: your provider allows so few connections that a new
+# preview, or leaving the guide, ends the last one.
+_preview = {"gen": 0}
+
+
+def iptv_preview_stream(handler, sid):
+    x = _xt()
+    base = x["server"].rstrip("/")
+    u, p = urllib.parse.quote(x["user"]), urllib.parse.quote(x["pass"])
+    _preview["gen"] += 1
+    me = _preview["gen"]
+    time.sleep(0.4)                  # lets the last preview's connection close first
+    if me != _preview["gen"]:
+        handler.send_response(409); handler.end_headers(); return
+    req = urllib.request.Request(f"{base}/live/{u}/{p}/{int(sid)}.ts", headers={"User-Agent": "VLC/3.0.20 LibVLC/3.0.20"})
+    try:
+        up = urllib.request.urlopen(req, timeout=15)
+    except Exception as e:
+        handler.send_response(502); handler.end_headers()
+        print(f"[ember-feed] preview {sid}: the provider said no ({type(e).__name__})", flush=True)
+        return
+    handler.send_response(200)
+    handler.send_header("Content-Type", "video/mp2t")
+    handler.send_header("Cache-Control", "no-store")
+    handler.send_header("Access-Control-Allow-Origin", "*")
+    handler.end_headers()
+    started = time.time()
+    try:
+        while me == _preview["gen"] and time.time() - started < 1800:
+            chunk = up.read(64 * 1024)
+            if not chunk:
+                break
+            handler.wfile.write(chunk)
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        pass                          # the page moved on
+    finally:
+        up.close()
+
+
+def iptv_preview_stop():
+    _preview["gen"] += 1
+    return {"stopped": True}
+
 def iptv_fav_toggle(sid):
     f = _iptv_favs()
     f = [i for i in f if i != sid] if sid in f else f + [sid]
@@ -5626,6 +5718,10 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(iptv_nownext([int(i) for i in q.get("ids", "").split(",") if i.isdigit()]))
                 elif path == "/live/favourites":
                     self._json({"favourites": _iptv_favs()})
+                elif re.fullmatch(r"/live/preview/\d+\.ts", path):
+                    iptv_preview_stream(self, int(path.split("/")[3][:-3]))
+                elif path == "/live/preview/stop":
+                    self._json(iptv_preview_stop())
                 elif path == "/live/list.m3u":
                     body = iptv_m3u(q.get("group", "all"), int(q["ch"]) if q.get("ch", "").isdigit() else None).encode()
                     self.send_response(200)
@@ -5828,6 +5924,13 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(service_popular(parts[2], 15, "US"))
                 else:
                     self._json(toplist(parts[2], cid, (q.get("aio") or ["0"])[0] == "1"))
+            elif path == "/oscars":
+                # the Oscar row: which ceremony, how many films, how many you haven't watched, and any trouble
+                if "refresh=1" in (urllib.parse.urlparse(self.path).query or ""):
+                    threading.Thread(target=_oscar_build, daemon=True).start()
+                self._json({"name": _oscar["name"], "films": len(_oscar["films"]), "unwatched": len(oscar_unwatched()),
+                            "checked": _oscar["at"], "error": _oscar["error"], "pages": _oscar.get("tried", {}),
+                            "titles": [m["name"] for m in oscar_unwatched()][:60]})
             elif path == "/screensaver":
                 self._json(screensaver(self._base()))
             elif re.fullmatch(r"/addon/catalog/(movie|series)/ember-col-[^/]+\.json", path):
