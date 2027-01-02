@@ -93,6 +93,10 @@ final class PlayerUITests: XCTestCase {
         remote.press(.down); wait(0.5)
         remote.press(.right); wait(2.5)
         shot("live 3 along the row")
+        // back along to the channel's logo (what's on now), and watch it
+        for _ in 0..<8 { remote.press(.left); wait(0.5) }
+        wait(1)
+        shot("live 3b on the logo")
         remote.press(.select); wait(3)
         shot("live 4 full screen with the banner")
         wait(7)
