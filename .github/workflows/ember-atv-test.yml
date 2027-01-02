@@ -8,6 +8,11 @@ on:
     branches: [main]
     paths: ['ember-atv/**', '.github/workflows/ember-atv-test.yml']
   workflow_dispatch:
+    inputs:
+      only:
+        description: "Run one test only (e.g. testLiveTV)"
+        required: false
+        default: ""
 
 concurrency:
   group: ember-atv-test
@@ -49,7 +54,8 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          xcodebuild test -project Ember.xcodeproj -scheme Ember \
+          ONLY="${{ github.event.inputs.only }}"
+          xcodebuild test ${ONLY:+-only-testing:EmberUITests/PlayerUITests/$ONLY} -project Ember.xcodeproj -scheme Ember \
             -destination "id=${{ steps.sim.outputs.udid }}" -resultBundlePath ui.xcresult \
             -skipPackagePluginValidation -skipMacroValidation CODE_SIGNING_ALLOWED=NO 2>&1 | tee test.log | \
             grep -E "error:|Test Case|\*\* TEST" || true

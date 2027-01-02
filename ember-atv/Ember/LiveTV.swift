@@ -87,13 +87,47 @@ final class LiveModel: ObservableObject, MPVEvents {
     var now: Int { Int(Date().timeIntervalSince1970) }
     private var halfHour: Int { now / 1800 * 1800 }
 
+    static let uitest = ProcessInfo.processInfo.arguments.contains("-uitest-live")
+
     func start() async {
         core.events = self
+        if LiveModel.uitest { sample(); return }
         if groups.isEmpty { await loadGroups() }
         if let j = try? await API.feedGet("/live/favourites", timeout: 10) {
             favs = Set((j["favourites"] as? [Any])?.compactMap { ($0 as? NSNumber)?.intValue } ?? [])
         }
         if channels.isEmpty { await loadChannels(reset: true) }
+    }
+
+    /// The build's own check (EmberUITests): made-up channels and programmes, and the test video, no lucapi.
+    private func sample() {
+        guard channels.isEmpty else { return }
+        winStart = halfHour; dataFrom = halfHour - 7200; dataTo = halfHour + 8 * 3600
+        groups = [LiveGroup(id: "fav", name: "Favourites"), LiveGroup(id: "all", name: "All channels"),
+                  LiveGroup(id: "1", name: "UK Entertainment"), LiveGroup(id: "2", name: "UK Sport"), LiveGroup(id: "3", name: "UK News")]
+        let names = ["BBC One", "BBC Two", "ITV1", "Channel 4", "Channel 5", "Sky Showcase", "Sky Atlantic", "Sky Max",
+                     "Sky Sports Main Event", "Sky Sports Premier League", "TNT Sports 1", "BBC News", "Sky News", "Dave",
+                     "E4", "Film4", "Comedy Central", "Gold", "Discovery", "National Geographic"]
+        let titles = ["Match of the Day", "EastEnders", "The Chase", "Gogglebox", "Live Premier League", "Pointless",
+                      "The Simpsons", "Taskmaster", "Would I Lie to You?", "Top Gear", "News at Ten", "Bake Off",
+                      "Only Connect", "Landward", "Masterchef", "Film: Heat", "Grand Designs", "QI"]
+        channels = names.enumerated().map { i, n in LiveChannel(["id": 100 + i, "num": 101 + i, "name": n, "archive": i % 3 == 0 ? 7 : 0]) }
+        var p: [Int: [LiveProg]] = [:]
+        for (i, c) in channels.enumerated() {
+            var t = dataFrom + (i % 4) * 600
+            var k = i
+            var list: [LiveProg] = []
+            while t < dataTo {
+                let len = [1800, 3600, 2700, 5400, 1800][k % 5]
+                list.append(LiveProg(s: t, e: t + len, t: titles[k % titles.count]))
+                t += len; k += 7
+            }
+            p[c.id] = list
+        }
+        progs = p
+        total = channels.count
+        favs = [100, 108]
+        desc["\(channels[0].id)|\(current(channels[0])?.s ?? 0)"] = "The best of the day's football, with goals and analysis."
     }
 
     func loadGroups() async {
@@ -181,6 +215,9 @@ final class LiveModel: ObservableObject, MPVEvents {
         pos = 0
         tuneTask?.cancel()
         tuneTask = Task {
+            if LiveModel.uitest, let u = Bundle.main.url(forResource: "ember-test", withExtension: "mp4") {
+                core.load(u, start: 0); return
+            }
             var path = "/live/play/\(ch.id)"
             if let p = prog { path += "?start=\(p.s)&minutes=\((p.e - p.s) / 60 + 10)" }
             guard let j = try? await API.feedGet(path, timeout: 15), let s = j.str("url"), let u = URL(string: s) else {
@@ -216,7 +253,7 @@ final class LiveModel: ObservableObject, MPVEvents {
     }
 
     func describe(_ ch: LiveChannel, _ p: LiveProg?) async {
-        guard let p else { return }
+        guard let p, !LiveModel.uitest else { return }
         let k = "\(ch.id)|\(p.s)"
         if desc[k] != nil { return }
         if let j = try? await API.feedGet("/live/prog?ch=\(ch.id)&at=\(p.s + 1)", timeout: 10) {

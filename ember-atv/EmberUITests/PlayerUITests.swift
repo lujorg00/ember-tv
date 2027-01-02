@@ -78,6 +78,32 @@ final class PlayerUITests: XCTestCase {
     }
 
     /// The service pages (Netflix, Prime Video...): the opening, the page, and moving down and along the rows.
+    func testLiveTV() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-uitest-live"]
+        app.launch()
+        wait(3)
+        shot("live 1 page")
+        remote.press(.down); wait(0.6)
+        remote.press(.down); wait(2.5)
+        shot("live 2 on a channel, playing in the corner")
+        remote.press(.down); wait(0.5)
+        remote.press(.right); wait(2.5)
+        shot("live 3 along the row")
+        remote.press(.select); wait(3)
+        shot("live 4 full screen with the banner")
+        wait(7)
+        shot("live 5 full screen, banner gone")
+        remote.press(.down); wait(2.5)
+        shot("live 6 next channel")
+        remote.press(.menu); wait(2)
+        shot("live 7 back to the guide")
+        for _ in 0..<5 { remote.press(.right); wait(0.5) }
+        wait(1.5)
+        shot("live 8 guide moved on")
+        app.terminate()
+    }
+
     func testProviderPages() {
         for key in ["netflix", "prime", "disney", "iplayer", "itvx", "channel4"] {
             let app = XCUIApplication()
