@@ -4416,15 +4416,24 @@ def _oscar_parse(wikitext):
     # each table: header cells name the categories ({{Academy Awards|Best Picture}} or [[Academy Award for Best Picture|...]]),
     # then the cells below hold their nominees, left to right, row by row
     heads, cells = [], []
+    def head_name(t):
+        c = re.search(r"\{\{Academy Awards\|([^|}]+)", t) or re.search(r"\[\[Academy Award for ([^|\]]+)", t)
+        return c.group(1).strip() if c else re.sub(r"^.*\|", "", t).strip(" '[]")
     for line in sec.split("\n"):
         t = line.strip()
         if t.startswith("!"):
-            c = re.search(r"\{\{Academy Awards\|([^|}]+)", t) or re.search(r"\[\[Academy Award for ([^|\]]+)", t)
-            heads.append(c.group(1).strip() if c else t)
-        elif re.match(r"\|\s*(valign|style|colspan)?.*\|\s*$", t) and not t.startswith("|-") and not t.startswith("|}"):
-            cells.append([])
+            for part in t[1:].split("!!"):            # one or two headers on a line
+                heads.append(head_name(part))
+        elif t.startswith("|") and not t.startswith(("|-", "|}", "|+")):
+            # a new cell: "|", "| valign=top |", or "| ... | * first nominee" on the same line
+            for part in re.split(r"\|\|", t[1:]):
+                cells.append([])
+                rest = part.split("|")[-1].strip() if "|" in part else part.strip()
+                if rest.startswith("*"):
+                    cells[-1].append(rest)
         elif t.startswith("*") and cells:
             cells[-1].append(t)
+    cells = [c for c in cells if c] if len([c for c in cells if c]) == len(heads) else cells
     films = {}
     if not heads or len(heads) != len(cells):
         cells_all = [ln for c in cells for ln in c] or [ln.strip() for ln in sec.split("\n") if ln.strip().startswith("*")]
@@ -4486,6 +4495,15 @@ def _oscar_build():
             if not ms:
                 continue
             m = ms[0]
+            if any(x["id"] == m["id"] for x in out):
+                continue
+            # short films (their own categories): left out, whatever the page's layout
+            try:
+                rt = cached(f"oscar-rt:{hit['id']}", 30 * 86400, lambda: _tmdb(f"/movie/{hit['id']}").get("runtime") or 0)
+            except Exception:
+                rt = 0
+            if 0 < rt < 50:
+                continue
             what = f"{noms} Oscar nomination{'s' if noms != 1 else ''}" + (", including Best Picture" if best else "")
             m["description"] = f"{what}. " + (m.get("description") or "")
             m["oscars"] = {"nominations": noms, "bestPicture": best}
