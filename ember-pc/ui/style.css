@@ -1203,3 +1203,6 @@ body.in-prov .arrow { display: none; }
 .ochip.won { color: #2A1B05; background: linear-gradient(145deg, #F7D774, #D9A93C); box-shadow: none; font-weight: 700; }
 .ochip svg { width: 13px; height: 13px; fill: none; stroke: #2A1B05; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ochip svg .f { fill: #2A1B05; stroke: none; }
+
+/* Picked For You: why it was picked, above the blurb */
+.spot-why { color: var(--accent, #F2A65A); font-weight: 600; font-size: 15px; margin: 4px 0 2px; }

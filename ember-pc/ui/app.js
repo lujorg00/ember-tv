@@ -827,7 +827,7 @@ function spotCard(m, type) {
     ${watchlistIds.has(m.id) ? BOOKMARK : ""}${badge(m.id)}
     <div class="spot-in"><span class="spot-k">Top pick</span><div class="spot-t"></div>
       <div class="spot-m">${esc([m.releaseInfo, m.imdbRating && "★ " + m.imdbRating].filter(Boolean).join("  ·  "))}</div>
-      <div class="spot-d">${esc(m.description || "")}</div>${oscarPanel(m)}
+      ${m.why ? `<div class="spot-why">${esc(m.why)}</div>` : ""}<div class="spot-d">${esc(m.description || "")}</div>${oscarPanel(m)}
       <div class="btns"><button class="btn primary">${p ? "Resume " + fmt(p.position) : "Watch"}</button><button class="btn">Details</button></div></div></div>`);
   if (watchlistIds.has(m.id)) sp.classList.add("bm");
   const [watch, details] = sp.querySelectorAll("button");
@@ -893,7 +893,7 @@ function spotFace(m, type) {
   const t = m.type || type;
   const el = h(`<div class="tvs" style="background-image:url('${esc(backdrop(m))}')"><div class="tvs-in"><div class="spot-t"></div>
     <div class="spot-m">${esc([m.releaseInfo, m.imdbRating && "★ " + m.imdbRating].filter(Boolean).join("  ·  "))}</div>
-    <div class="spot-d">${esc(m.description || "")}</div>${oscarPanel(m)}</div></div>`);
+    ${m.why ? `<div class="spot-why">${esc(m.why)}</div>` : ""}<div class="spot-d">${esc(m.description || "")}</div>${oscarPanel(m)}</div></div>`);
   $(".spot-t", el).replaceWith(titleArt(m, t));
   meta(t, m.id).then(full => {
     if (!full) return;
