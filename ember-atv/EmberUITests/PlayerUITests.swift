@@ -82,7 +82,10 @@ final class PlayerUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-uitest-live"]
         app.launch()
-        wait(3)
+        wait(2)
+        // along the tab bar to Live TV (Home, Films, Series, Live TV)
+        for _ in 0..<3 { remote.press(.right); wait(0.6) }
+        wait(2.5)
         shot("live 1 page")
         remote.press(.down); wait(0.6)
         remote.press(.down); wait(2.5)
