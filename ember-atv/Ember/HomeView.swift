@@ -659,29 +659,92 @@ struct WideRow: View {
 }
 
 /// A poster: lifts and catches the light when selected (tvOS's own card effect). Hold to mark it watched.
-/// The Oscar row: a banner across the foot of the poster saying what it won (with a trophy) or was nominated for.
+/// Oscars on a poster: a small gold mark in the corner (a trophy if it won, a laurel if nominated).
 struct OscarBand: View {
+    @EnvironmentObject var store: Store
     let meta: Meta
     var body: some View {
-        if let top = meta.oscarTop, !top.isEmpty {
-            let won = (meta.oscarKind ?? "").lowercased().contains("winner")
-            let gold = Color(red: 0.96, green: 0.79, blue: 0.36)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    if won { Image(systemName: "trophy.fill").foregroundStyle(gold).shadow(color: gold.opacity(0.7), radius: 6) }
-                    Text((meta.oscarKind ?? "").uppercased()).tracking(1.5)
-                }
-                .font(.ember(13, .bold)).foregroundStyle(won ? gold : Color(red: 0.85, green: 0.78, blue: 0.63))
-                Text(top).font(.ember(18, .bold)).foregroundStyle(.white).lineLimit(2)
-                if let sub = meta.oscarSub { Text(sub).font(.ember(14)).foregroundStyle(.white.opacity(0.75)) }
+        if let o = store.oscars[meta.id] {
+            let gold = Color(red: 0.91, green: 0.77, blue: 0.42)
+            let won = !o.won.isEmpty
+            Image(systemName: won ? "trophy.fill" : "laurel.leading")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(won ? Color(red: 0.23, green: 0.15, blue: 0.03) : gold)
+                .frame(width: 38, height: 38)
+                .background(Circle().fill(won ? AnyShapeStyle(LinearGradient(colors: [Color(red: 0.97, green: 0.84, blue: 0.45), Color(red: 0.79, green: 0.59, blue: 0.18)], startPoint: .topLeading, endPoint: .bottomTrailing)) : AnyShapeStyle(Color.black.opacity(0.75))))
+                .overlay(Circle().stroke(gold.opacity(won ? 0 : 0.6), lineWidth: 1.5))
+                .shadow(color: won ? gold.opacity(0.6) : .black.opacity(0.5), radius: 8)
+                .padding(10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+/// The spotlit card: one gold line ("Won 6 Oscars · 13 nominations").
+struct OscarLine: View {
+    @EnvironmentObject var store: Store
+    let id: String
+    var body: some View {
+        if let o = store.oscars[id] {
+            HStack(spacing: 8) {
+                Image(systemName: o.won.isEmpty ? "laurel.leading" : "trophy.fill")
+                Text(o.headline)
             }
-            .padding(.horizontal, 12).padding(.top, 34).padding(.bottom, 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: [.clear, Color(red: 0.05, green: 0.03, blue: 0.02).opacity(0.8), Color(red: 0.05, green: 0.03, blue: 0.02).opacity(0.95)],
-                                       startPoint: .top, endPoint: .bottom))
-            .overlay(alignment: .bottom) { if won { gold.frame(height: 3) } }
-            .frame(maxHeight: .infinity, alignment: .bottom)
-            .allowsHitTesting(false)
+            .font(.ember(17, .bold)).foregroundStyle(Color(red: 0.96, green: 0.86, blue: 0.62))
+        }
+    }
+}
+
+/// The title's page: what it won and was nominated for, at which Oscars.
+struct OscarPanel: View {
+    @EnvironmentObject var store: Store
+    let id: String
+    var body: some View {
+        if let o = store.oscars[id] {
+            let gold = Color(red: 0.91, green: 0.77, blue: 0.42)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: o.won.isEmpty ? "laurel.leading" : "trophy.fill").foregroundStyle(gold)
+                    Text(o.headline).font(.ember(21, .bold)).foregroundStyle(Color(red: 0.96, green: 0.89, blue: 0.69))
+                    Text(o.ceremony).font(.custom("EmberSerif-Italic", size: 22)).foregroundStyle(Color(red: 0.79, green: 0.71, blue: 0.54))
+                }
+                FlowChips(items: o.categories.map { ($0.replacingOccurrences(of: "Best ", with: ""), o.won.contains($0)) })
+            }
+            .padding(16)
+            .frame(maxWidth: 900, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14).fill(gold.opacity(o.won.isEmpty ? 0.1 : 0.18)))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(gold.opacity(o.won.isEmpty ? 0.3 : 0.55), lineWidth: 1.5))
+        }
+    }
+}
+
+/// Category chips that wrap onto more lines.
+private struct FlowChips: View {
+    let items: [(String, Bool)]
+    var body: some View {
+        var rows: [[(String, Bool)]] = [[]]
+        var width: CGFloat = 0
+        for it in items {
+            let w = CGFloat(it.0.count) * 11 + (it.1 ? 64 : 40)
+            if width + w > 860, !rows[rows.count - 1].isEmpty { rows.append([]); width = 0 }
+            rows[rows.count - 1].append(it); width += w + 10
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                HStack(spacing: 10) {
+                    ForEach(Array(r.enumerated()), id: \.offset) { _, it in
+                        HStack(spacing: 6) {
+                            if it.1 { Image(systemName: "trophy.fill") }
+                            Text(it.0)
+                        }
+                        .font(.ember(16, it.1 ? .bold : .medium))
+                        .foregroundStyle(it.1 ? Color(red: 0.16, green: 0.1, blue: 0.02) : Color(red: 0.91, green: 0.86, blue: 0.76))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Capsule().fill(it.1 ? AnyShapeStyle(LinearGradient(colors: [Color(red: 0.97, green: 0.84, blue: 0.45), Color(red: 0.85, green: 0.66, blue: 0.24)], startPoint: .top, endPoint: .bottom)) : AnyShapeStyle(Color.white.opacity(0.07))))
+                    }
+                }
+            }
         }
     }
 }
@@ -877,6 +940,7 @@ private struct SpotFace: View {
                             .foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                         Text(m.description).font(.ember(17)).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
                             .frame(maxWidth: 440, alignment: .leading)
+                        OscarLine(id: m.id)
                         HStack(spacing: 8) {
                             Image(systemName: "playpause.fill")
                             Text(store.progress[m.id] != nil ? "Resume" : "Play")

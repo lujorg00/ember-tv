@@ -136,6 +136,7 @@ final class Store: ObservableObject {
     @Published var progressVersion = 0                  // bumps after playback, so open pages refresh
     @Published var release: [String: Release] = [:]
     @Published var watchlist: Set<String> = []
+    @Published var oscars: [String: OscarInfo] = [:]     // every Oscar-nominated film (lucapi's /oscars/ids)
     @Published var upcoming: [Upcoming] = []
     @Published var tileGroups: [TileGroup] = []
 
@@ -181,6 +182,7 @@ final class Store: ObservableObject {
 
     func loadHome() async {
         await fetchShared()
+        Task { await loadOscars() }
         async let prog: Void = loadProgress()
         let man = try? await API.feedGet("/addon/manifest.json", timeout: 20)
         let cats = (man?.arr("catalogs") ?? []).filter { c in !c.arr("extra").contains { $0.bool("isRequired") } }
@@ -679,5 +681,36 @@ final class Store: ObservableObject {
                 if gen == loadGen { loading = nil }
             }
         }
+    }
+}
+
+/// A film's Oscars: the year, how many nominations, the categories, and which it won.
+struct OscarInfo {
+    let year: Int
+    let nominations: Int
+    let categories: [String]
+    let won: [String]
+    var ceremony: String {
+        let n = year - 1928
+        let suf = (11...13).contains(n % 100) ? "th" : [1: "st", 2: "nd", 3: "rd"][n % 10] ?? "th"
+        return "\(n)\(suf) Academy Awards · \(year)"
+    }
+    /// "Won 6 Oscars · 13 nominations" / "8 Oscar nominations"
+    var headline: String {
+        let pl = { (k: Int, w: String) in "\(k) \(w)\(k == 1 ? "" : "s")" }
+        return won.isEmpty ? pl(nominations, "Oscar nomination") : "Won \(pl(won.count, "Oscar")) · \(pl(nominations, "nomination"))"
+    }
+}
+
+extension Store {
+    func loadOscars() async {
+        guard let j = try? await API.feedGet("/oscars/ids", timeout: 15) else { return }
+        var out: [String: OscarInfo] = [:]
+        for (id, v) in j {
+            guard let o = v as? JSON else { continue }
+            out[id] = OscarInfo(year: o.int("year") ?? 0, nominations: o.int("nominations") ?? o.strings("categories").count,
+                                categories: o.strings("categories"), won: o.strings("won"))
+        }
+        oscars = out
     }
 }

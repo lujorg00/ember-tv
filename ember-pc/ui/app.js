@@ -418,10 +418,33 @@ function titleArt(m, type) {
   return box;
 }
 
-/** The Oscar row's banner across the foot of a poster: what it won (with a trophy) or was nominated for. */
-const TROPHY = `<svg class="otro" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v4a5 5 0 0 1-10 0z"/><path d="M7 5H4a3 3 0 0 0 3 4M17 5h3a3 3 0 0 1-3 4"/><path d="M12 12v4M8.5 20h7l-1-4h-5z"/></svg>`;
-const oscarBand = (m) => !m.oscarTop ? "" : `<div class="oband${/winner/i.test(m.oscarKind || "") ? " won" : ""}">
-  <span class="ok">${/winner/i.test(m.oscarKind || "") ? TROPHY : ""}${esc(m.oscarKind || "")}</span><b>${esc(m.oscarTop)}</b><small>${esc(m.oscarSub || "")}</small></div>`;
+/** Oscars: a small gold mark on the poster (a trophy if it won, a laurel if nominated); the details in a panel on
+ *  the spotlit card and on the title's page. oscarMap has every nominated film (lucapi's /oscars/ids). */
+let oscarMap = {};
+async function loadOscars() { try { oscarMap = await getJson(`${feed()}/oscars/ids`, 10000) || {}; } catch (e) {} }
+loadOscars(); setInterval(loadOscars, 3 * 3600e3);
+const TROPHY = `<svg viewBox="0 0 24 24" aria-hidden="true"><path class="f" d="M7 3h10v4a5 5 0 0 1-10 0z"/><path d="M7 5H4a3 3 0 0 0 3 4M17 5h3a3 3 0 0 1-3 4"/><path class="f" d="M12 12v4M8.5 20h7l-1-4h-5z"/></svg>`;
+const LAUREL = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 20c-3.5-2-5-5.5-4.5-9.5M16 20c3.5-2 5-5.5 4.5-9.5"/><path class="f" d="M4.2 14c1.6.2 2.8 1 3.4 2.4-1.7 0-2.9-.9-3.4-2.4zM3.6 10.6c1.5.5 2.5 1.6 2.8 3.1-1.6-.4-2.6-1.5-2.8-3.1zM4.3 7.3c1.3.8 2 2.1 2 3.6-1.4-.7-2.1-2-2-3.6zM19.8 14c-1.6.2-2.8 1-3.4 2.4 1.7 0 2.9-.9 3.4-2.4zM20.4 10.6c-1.5.5-2.5 1.6-2.8 3.1 1.6-.4 2.6-1.5 2.8-3.1zM19.7 7.3c-1.3.8-2 2.1-2 3.6 1.4-.7 2.1-2 2-3.6z"/></svg>`;
+const oscarOf = (m) => (m && (m.oscars || oscarMap[m.id])) || null;
+const oscarBand = (m) => {
+  const o = oscarOf(m);
+  if (!o) return "";
+  const won = (o.won || []).length > 0;
+  return `<span class="obadge${won ? " won" : ""}" title="${esc(won ? "Oscar winner" : "Oscar nominee")}">${won ? TROPHY : LAUREL}</span>`;
+};
+/** The panel: what it won and was nominated for, at which Oscars. */
+function oscarPanel(m) {
+  const o = oscarOf(m);
+  if (!o || !(o.categories || []).length) return "";
+  const won = o.won || [];
+  const n0 = o.nominations || o.categories.length, pl = (k, w) => `${k} ${w}${k === 1 ? "" : "s"}`;
+  const lead = won.length ? `Won ${pl(won.length, "Oscar")} · ${pl(n0, "nomination")}` : pl(n0, "Oscar nomination");
+  const chips = o.categories.map(c => `<span class="ochip${won.includes(c) ? " won" : ""}">${won.includes(c) ? TROPHY : ""}${esc(c.replace(/^Best /, ""))}</span>`).join("");
+  const n = o.year ? o.year - 1928 : 0;
+  const ord = n ? `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th")}` : "";
+  return `<div class="opanel${won.length ? " won" : ""}"><div class="oph">${won.length ? TROPHY : LAUREL}<b>${esc(lead)}</b>
+    <span>${ord ? `${ord} Academy Awards · ${o.year}` : "Academy Awards"}</span></div><div class="ochips">${chips}</div></div>`;
+}
 
 function card(m, type) {
   const p = progress[m.id];
@@ -804,7 +827,7 @@ function spotCard(m, type) {
     ${watchlistIds.has(m.id) ? BOOKMARK : ""}${badge(m.id)}
     <div class="spot-in"><span class="spot-k">Top pick</span><div class="spot-t"></div>
       <div class="spot-m">${esc([m.releaseInfo, m.imdbRating && "★ " + m.imdbRating].filter(Boolean).join("  ·  "))}</div>
-      <div class="spot-d">${esc(m.description || "")}</div>
+      <div class="spot-d">${esc(m.description || "")}</div>${oscarPanel(m)}
       <div class="btns"><button class="btn primary">${p ? "Resume " + fmt(p.position) : "Watch"}</button><button class="btn">Details</button></div></div></div>`);
   if (watchlistIds.has(m.id)) sp.classList.add("bm");
   const [watch, details] = sp.querySelectorAll("button");
@@ -870,7 +893,7 @@ function spotFace(m, type) {
   const t = m.type || type;
   const el = h(`<div class="tvs" style="background-image:url('${esc(backdrop(m))}')"><div class="tvs-in"><div class="spot-t"></div>
     <div class="spot-m">${esc([m.releaseInfo, m.imdbRating && "★ " + m.imdbRating].filter(Boolean).join("  ·  "))}</div>
-    <div class="spot-d">${esc(m.description || "")}</div></div></div>`);
+    <div class="spot-d">${esc(m.description || "")}</div>${oscarPanel(m)}</div></div>`);
   $(".spot-t", el).replaceWith(titleArt(m, t));
   meta(t, m.id).then(full => {
     if (!full) return;
@@ -1309,7 +1332,7 @@ async function showTitle(type, id, hint = {}, opts = {}) {
   head.innerHTML = `${mm.logo ? `<img class="tp-logo" src="${esc(mm.logo)}" alt="${esc(mm.name)}">` : `<h1>${esc(mm.name)}</h1>`}
     <div class="tp-meta">${esc([mm.releaseInfo || mm.year, mm.runtime, (mm.genres || []).slice(0, 3).join(", ")].filter(Boolean).join("   ·   "))}</div>
     ${p ? `<div class="tp-progress">${esc(progressLine(p))}</div>` : ""}
-    <p class="tp-desc">${esc(mm.description || "")}</p>
+    <p class="tp-desc">${esc(mm.description || "")}</p>${oscarPanel({ ...mm, id })}
     <div class="btns"><button class="btn primary big" id="resumeBtn">${PLAY}${esc(resumeLabel())}</button><button class="btn big" id="chooseBtn">Choose stream</button><button class="btn big" id="togetherBtn" title="Play here and ask your other Ember devices to join in">Watch together</button><button class="btn big" id="wlBtn">＋  Watchlist</button><button class="btn big" id="trailerBtn" hidden>${PLAY}Watch trailer</button>${type === "movie" ? `<button class="btn big" id="markBtn"></button>` : ""}<button class="btn big" id="loveBtn"></button></div>`;
   const logo = $(".tp-logo", head); if (logo) { logo.onerror = () => logo.replaceWith(h(`<h1>${esc(mm.name)}</h1>`)); checkLogo(logo); }
   // In cinemas / not out yet

@@ -4407,58 +4407,59 @@ def _ordinal(n):
 
 
 def _oscar_parse(wikitext):
-    """{film title: (nominations, best picture?)} from a ceremony page's "Winners and nominees" tables."""
+    """{film title: {n, best, cats, won}} from a ceremony page's "Winners and nominees" tables: every table there
+    whose headings are award categories (the honorary awards and the tallies have tables of their own)."""
     m = re.search(r"==\s*Winners and nominees\s*==(.*?)(\n==[^=]|\Z)", wikitext, re.S)
     if not m:
         return {}
     sec = m.group(1)
-    sec = re.split(r"\n===\s*(Governors|Honorary|Multiple|Films with multiple)", sec)[0]
-    # each table: header cells name the categories ({{Academy Awards|Best Picture}} or [[Academy Award for Best Picture|...]]),
-    # then the cells below hold their nominees, left to right, row by row
-    heads, cells = [], []
+
     def head_name(t):
         c = re.search(r"\{\{Academy Awards\|([^|}]+)", t) or re.search(r"\[\[Academy Award for ([^|\]]+)", t)
-        return c.group(1).strip() if c else re.sub(r"^.*\|", "", t).strip(" '[]")
-    for line in sec.split("\n"):
-        t = line.strip()
-        if t.startswith("!"):
-            for part in t[1:].split("!!"):            # one or two headers on a line
-                heads.append(head_name(part))
-        elif t.startswith("|") and not t.startswith(("|-", "|}", "|+")):
-            # a new cell: "|", "| valign=top |", or "| ... | * first nominee" on the same line
-            for part in re.split(r"\|\|", t[1:]):
-                cells.append([])
-                rest = part.split("|")[-1].strip() if "|" in part else part.strip()
-                if rest.startswith("*"):
-                    cells[-1].append(rest)
-        elif t.startswith("*") and cells:
-            cells[-1].append(t)
-    cells = [c for c in cells if c] if len([c for c in cells if c]) == len(heads) else cells
+        return c.group(1).strip() if c else ""
+
     films = {}
-    if not heads or len(heads) != len(cells):
-        cells_all = [ln for c in cells for ln in c] or [ln.strip() for ln in sec.split("\n") if ln.strip().startswith("*")]
-        heads, cells = ["Best Picture"] + ["Other"] * 1, [cells[0] if cells else [], cells_all[len(cells[0]) if cells else 0:]]
-    for cat, lines in zip(heads, cells):
-        if _OSCAR_SKIP.search(cat):
-            continue
-        best = bool(re.search(r"best picture", cat, re.I))
-        cat = re.sub(r"^Best ", "Best ", cat.strip())
-        seen = set()
-        for ln in lines:
-            won = "double-dagger" in ln or "\u2021" in ln     # Wikipedia marks the winners
-            # a film is in italics: two quote marks, or five for the winner (names in bold have three)
-            for q, target, shown in re.findall(r"(?<!')('{2}|'{5})\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", ln):
-                title = (shown or target).strip().strip("'")
-                title = re.sub(r"\s*\((\d{4} )?film\)$", "", title)
-                if not title or title in seen:
-                    continue
-                seen.add(title)
-                f = films.setdefault(title, {"n": 0, "best": False, "cats": [], "won": []})
-                f["n"] += 1
-                f["best"] = f["best"] or best
-                f["cats"].append(cat)
-                if won:
-                    f["won"].append(cat)
+    for table in re.findall(r"\{\|(.*?)\n\|\}", sec, re.S):
+        heads, cells = [], []
+        for line in table.split("\n"):
+            t = line.strip()
+            if t.startswith("!"):
+                for part in t[1:].split("!!"):                # one or two headings on a line
+                    heads.append(head_name(part))
+            elif t.startswith("|") and not t.startswith(("|-", "|}", "|+")):
+                # a new cell: "|", "| valign=top |", or "| ... | * first nominee" on the same line
+                for part in re.split(r"\|\|", t[1:]):
+                    cells.append([])
+                    rest = part.split("|")[-1].strip() if "|" in part else part.strip()
+                    if rest.startswith("*"):
+                        cells[-1].append(rest)
+            elif t.startswith("*") and cells:
+                cells[-1].append(t)
+        if not heads or not all(heads):
+            continue                                      # not a table of award categories
+        cells = [c for c in cells if c] if len([c for c in cells if c]) == len(heads) else cells
+        if len(heads) != len(cells):
+            print(f"[ember-feed] Oscars: a table with {len(heads)} categories but {len(cells)} lists; pairing the first {min(len(heads), len(cells))}", flush=True)
+        for cat, lines in zip(heads, cells):
+            if _OSCAR_SKIP.search(cat):
+                continue
+            best = bool(re.search(r"best picture", cat, re.I))
+            seen = set()
+            for ln in lines:
+                won = "double-dagger" in ln or "\u2021" in ln     # Wikipedia marks the winners
+                # a film is in italics: two quote marks, or five for the winner (names in bold have three)
+                for q, target, shown in re.findall(r"(?<!')('{2}|'{5})\[\[([^\]|]+)(?:\|([^\]]+))?\]\]", ln):
+                    title = (shown or target).strip().strip("'")
+                    title = re.sub(r"\s*\((\d{4} )?film\)$", "", title)
+                    if not title or title in seen:
+                        continue
+                    seen.add(title)
+                    f = films.setdefault(title, {"n": 0, "best": False, "cats": [], "won": []})
+                    f["n"] += 1
+                    f["best"] = f["best"] or best
+                    f["cats"].append(cat)
+                    if won:
+                        f["won"].append(cat)
     return films
 
 
@@ -4470,6 +4471,16 @@ _OSCAR_ORDER = ["Best Picture", "Best Director", "Best Actor", "Best Actress", "
 
 def _oscar_top(cats):
     return sorted(cats, key=lambda c: _OSCAR_ORDER.index(c) if c in _OSCAR_ORDER else 99)[0] if cats else ""
+
+
+def _oscar_section(wt):
+    m = re.search(r"==\s*Winners and nominees\s*==(.*?)(\n==[^=]|\Z)", wt, re.S)
+    return m.group(1)[:3000] if m else ""
+
+
+def oscar_by_id():
+    """Every nominated film's Oscars, by IMDb id: for the details pages and the spotlit cards."""
+    return {m["id"]: dict(m["oscars"], kind=m["oscarKind"], top=m["oscarTop"], sub=m["oscarSub"]) for m in _oscar["films"]}
 
 
 def _oscar_build():
@@ -4503,7 +4514,8 @@ def _oscar_build():
                     res = _tmdb("/search/movie", **p).get("results", [])
                 except Exception:
                     res = []
-                hit = next((r for r in res if (r.get("title") or "").lower() == title.lower()), res[0] if res else None)
+                norm = lambda x: re.sub(r"[^a-z0-9]", "", (x or "").lower())
+                hit = next((r for r in res if norm(r.get("title")) == norm(title) or norm(r.get("original_title")) == norm(title)), None)
                 if hit:
                     break
             if not hit:
@@ -4529,10 +4541,9 @@ def _oscar_build():
             m["oscarSub"] = (f"{plural(len(wins), 'win')} · {plural(noms, 'nomination')}" if wins else plural(noms, "nomination"))
             what = (f"Won {', '.join(wins)}" + (f"; nominated for {', '.join(c for c in f['cats'] if c not in wins)}" if len(wins) < noms else "")
                     if wins else f"Nominated for {', '.join(f['cats'])}")
-            m["description"] = f"{what}. " + (m.get("description") or "")
-            m["oscars"] = {"nominations": noms, "bestPicture": best, "categories": f["cats"], "won": wins}
+            m["oscars"] = {"year": year, "nominations": noms, "bestPicture": best, "categories": f["cats"], "won": wins, "summary": what}
             out.append(m)
-        _oscar.update(at=time.time(), name=f"*Oscar* Nominations {year}", films=out, error="")
+        _oscar.update(at=time.time(), name=f"*Oscar* Nominations {year}", films=out, error="", section=_oscar_section(wt))
         print(f"[ember-feed] Oscar nominations {year}: {len(out)} films", flush=True)
         return
     _oscar.update(at=time.time())
@@ -5930,7 +5941,10 @@ class Handler(BaseHTTPRequestHandler):
                     threading.Thread(target=_oscar_build, daemon=True).start()
                 self._json({"name": _oscar["name"], "films": len(_oscar["films"]), "unwatched": len(oscar_unwatched()),
                             "checked": _oscar["at"], "error": _oscar["error"], "pages": _oscar.get("tried", {}),
-                            "titles": [m["name"] for m in oscar_unwatched()][:60]})
+                            "titles": [f'{m["name"]}: {m["oscars"]["summary"]}' for m in oscar_unwatched()][:60],
+                            **({"page": _oscar.get("section", "")} if "debug=1" in (urllib.parse.urlparse(self.path).query or "") else {})})
+            elif path == "/oscars/ids":
+                self._json(oscar_by_id())
             elif path == "/screensaver":
                 self._json(screensaver(self._base()))
             elif re.fullmatch(r"/addon/catalog/(movie|series)/ember-col-[^/]+\.json", path):

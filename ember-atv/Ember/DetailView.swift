@@ -84,6 +84,7 @@ struct DetailView: View {
                     }
                     Text(mm.description).font(.ember(22)).foregroundStyle(.white.opacity(0.9)).lineLimit(3)
                         .frame(maxWidth: 860, alignment: .leading)
+                    OscarPanel(id: mm.id)
                     }
                     Spacer(minLength: 0)
                     if !scores.isEmpty { ScoreChips(items: scores).transition(.opacity) }
