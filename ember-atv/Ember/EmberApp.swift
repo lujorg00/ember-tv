@@ -55,6 +55,8 @@ struct RootView: View {
                     .tabItem { Label("Films", systemImage: "film") }.tag(1)
                 BrowseView(type: "series")
                     .tabItem { Label("Series", systemImage: "play.rectangle.on.rectangle") }.tag(2)
+                LiveTVView()
+                    .tabItem { Label("Live TV", systemImage: "tv") }.tag(8)
                 YouTubeView()
                     .tabItem { Label("YouTube", systemImage: "play.rectangle.fill") }.tag(7)
                 SearchView()
