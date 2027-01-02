@@ -225,6 +225,7 @@ final class LiveModel: ObservableObject, MPVEvents {
                 return
             }
             if Task.isCancelled { return }
+            core.set("sid", "no")        // no subtitles on live TV unless asked for
             core.load(u, start: 0)
             Diag.log("live: tuned to channel \(ch.num)")
         }
@@ -471,7 +472,7 @@ struct LiveTVView: View {
             .padding(.horizontal, side)
             .padding(.vertical, 12)
         }
-        .overlay(alignment: .topLeading) { nowLine }
+        .background(alignment: .topLeading) { nowLine }
         .onChange(of: focus) { _, k in focusMoved(k) }
     }
 
