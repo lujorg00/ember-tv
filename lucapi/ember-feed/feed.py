@@ -38,6 +38,7 @@ ember-feed: the small service on lucapi that feeds Ember on the TV.
   GET /browse/tiles -> your lists sorted into boxes (tiles), Home rows and the hero list
   GET /browse/cat/<tile>?type=&skip= -> a tile's titles; /browse/<kind>/<id> -> the old TMDB tiles
   GET /oscars[?refresh=1] -> the Oscar Nominations row: what it found (and any trouble)
+  GET /foryou[?refresh=1] -> the Because You Loved rows and this week's Picked For You (and any trouble)
   GET /live/list.m3u?group=&ch= -> the group's channels as a playlist for the PC's player (Up/Down change channel)
   GET /provider/<netflix|prime|disney|iplayer|itvx|channel4|hbomax|appletv|now|paramount> -> that service's home page, in its own app's row order
   GET /health       -> "ok"
@@ -4173,8 +4174,18 @@ def browse_tiles():
         home = [h for h in t["home"] if lifted(h)] + [h for h in t["home"] if foryou(h)] + \
                [h for h in t["home"] if not lifted(h) and not foryou(h)]
         at = len([h for h in home if lifted(h) or foryou(h)])
-        if rot and rot.get("rows"):
-            home[at:at] = [{"type": r["type"], "id": r["id"], "name": r["name"], "style": "row"} for r in rot["rows"]]
+        mine = foryou_home()
+        if mine:   # yours take the place of the addon's "New ... For You" rows
+            old = [h for h in home if not lifted(h) and re.search(r"^new\b.*for you", h.get("name", ""), re.I)]
+            home = [h for h in home if h not in old]
+            at -= len(old)
+            byl = {r["id"][len("ember-col-byl-"):] for r in _foryou["byl"]}
+            rows = [r for r in (rot or {}).get("rows", []) if r["id"][len("ember-col-loved-"):] not in byl]
+        else:
+            rows = (rot or {}).get("rows", [])
+        if rows:
+            home[at:at] = [{"type": r["type"], "id": r["id"], "name": r["name"], "style": "row"} for r in rows]
+        home[at:at] = mine
         # the Oscar nominations, just after your "for you" rows, until you've watched them all
         if oscar_unwatched():
             home[at:at] = [{"type": "movie", "id": "ember-col-oscars", "name": _oscar["name"], "style": "row"}]
@@ -4571,9 +4582,185 @@ def oscar_unwatched():
         seen = {}
     return [m for m in _oscar["films"] if seen.get(m["id"]) != "done"]
 
+# ------------------------------------------------------------------ rows tailored to you
+# "Because You Loved X": three rows a day (films and a series), each from one of your recent loves - what people who
+# loved it also loved, less anything you've watched or already love. They change every day, working through your
+# twelve most recent loves. "Picked For You": once a week Claude reads what you love, what you've watched and what you
+# rated low, and picks 20 things with a line on why (needs the Anthropic key; without it, the titles most often
+# recommended alongside your loves). Both take the place of the "New ... For You" rows on Home.
+PICKS_PATH = HERE / "picks.json"
+_foryou = {"day": "", "byl": [], "picks": [], "week": "", "why": {}, "error": ""}
+_foryou_lock = threading.Lock()
+
+
+def _name_year(imdb, typ):
+    def get():
+        hit = _tmdb_of(imdb, typ) or {}
+        return [hit.get("title") or hit.get("name") or "", (hit.get("release_date") or hit.get("first_air_date") or "")[:4]]
+    try:
+        return cached(f"nameyear:{imdb}", 30 * 86400, get)
+    except Exception:
+        return ["", ""]
+
+
+def _byl_rows():
+    day = date.today().isoformat()
+    seen = set(watched_status().get("items", {}).keys())
+    loves = loved_list()
+    loved = {x["imdb"] for x in loves}
+    pool = {t: [x for x in loves if x["type"] == t][:12] for t in ("movie", "series")}
+    n = date.today().toordinal()
+    rows, used = [], set()
+    for typ in ("movie", "series", "movie"):
+        lst = pool[typ]
+        for k in range(len(lst)):
+            x = lst[(n * (2 if typ == "movie" else 1) + k + (1 if used else 0)) % len(lst)]
+            if x["imdb"] in used:
+                continue
+            metas = [m for m in similar(typ, x["imdb"]).get("metas", []) if m["id"] not in seen and m["id"] not in loved]
+            name = _name_year(x["imdb"], typ)[0]
+            if len(metas) >= 8 and name:
+                used.add(x["imdb"])
+                rows.append({"id": f"ember-col-byl-{x['imdb']}", "type": typ, "name": f"Because You Loved *{name}*", "metas": metas})
+                break
+    return day, rows
+
+
+def _claude_json(system, user, max_tokens=2000):
+    body = json.dumps({"model": CFG.get("anthropic_model", "claude-haiku-5-5"), "max_tokens": max_tokens,
+                       "system": system, "messages": [{"role": "user", "content": user}]}).encode()
+    resp = None
+    for ver in (CFG.get("anthropic_version") or "2026-10-21", "2023-06-01"):
+        req = urllib.request.Request("https://api.anthropic.com/v1/messages", data=body, method="POST", headers={
+            "x-api-key": _anthropic_key(), "anthropic-version": ver, "content-type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                resp = json.loads(r.read())
+            break
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            if e.code == 400 and b"version" in raw.lower() and ver != "2023-06-01":
+                continue
+            raise urllib.error.HTTPError(e.url, e.code, e.msg, e.headers, io.BytesIO(raw))
+    text = "".join(c.get("text", "") for c in (resp or {}).get("content", []) if isinstance(c, dict))
+    return json.loads(text[text.find("{"): text.rfind("}") + 1])
+
+
+def _trakt_titles(path, key):
+    out = []
+    try:
+        for it in _trakt(path):
+            o = it.get(key) or {}
+            if o.get("title"):
+                out.append(f"{o['title']} ({o.get('year') or '?'})")
+    except Exception:
+        pass
+    return out
+
+
+def _picks_build():
+    seen = set(watched_status().get("items", {}).keys())
+    loves = loved_list()
+    loved = {x["imdb"] for x in loves}
+    items = []
+    if _anthropic_key():
+        love_names = [f"{n} ({y})" for n, y in (_name_year(x["imdb"], x["type"]) for x in loves[:40]) if n]
+        watched = _trakt_titles("/sync/history/movies?limit=40", "movie") + _trakt_titles("/sync/history/shows?limit=40", "show")
+        low = _trakt_titles("/sync/ratings/movies/1,2,3,4,5", "movie") + _trakt_titles("/sync/ratings/shows/1,2,3,4,5", "show")
+        sys_ = ("You pick films and TV series for one person to watch this week, from what they love and what they've watched. "
+                "Reply with JSON only: {\"items\": [{\"title\": \"...\", \"year\": 2011, \"type\": \"movie|series\", "
+                "\"why\": \"...\"}]}. Give 24 real titles, about two thirds films. Nothing they've watched or love already. "
+                "Mix well-known with less obvious picks, and vary the genres. 'why' is under 12 words, names one or two of "
+                "their loves it's like, and says what they share (tone, maker, theme), e.g. 'The slow dread of Prisoners, "
+                "set in the Yorkshire moors'.")
+        user = ("Loves (newest first): " + "; ".join(love_names) + "\n\nRecently watched: " + "; ".join(dict.fromkeys(watched))
+                + ("\n\nRated low (avoid things like these): " + "; ".join(low[:40]) if low else ""))
+        j = _claude_json(sys_, user)
+
+        def find(it):
+            kind = "tv" if it.get("type") == "series" else "movie"
+            params = {"query": it.get("title", "")}
+            if it.get("year"):
+                params["first_air_date_year" if kind == "tv" else "year"] = it["year"]
+            res = _tmdb(f"/search/{kind}", **params).get("results", [])
+            return (_to_metas(res[:1], kind) or [None])[0], it.get("why", "")
+        with concurrent.futures.ThreadPoolExecutor(8) as ex:
+            found = list(ex.map(find, [it for it in j.get("items", [])[:30] if it.get("title")]))
+        for m, why in found:
+            if m and m["id"] not in seen and m["id"] not in loved and all(m["id"] != x["imdb"] for x in items):
+                items.append({"imdb": m["id"], "type": m.get("type", "movie"), "why": why[:90], "meta": m})
+    else:   # no key: what's most often recommended alongside your loves
+        for typ in ("movie", "series"):
+            score, found = _love_boost(typ)
+            for i, _ in sorted(score.items(), key=lambda kv: -kv[1]):
+                if i not in seen and i not in loved and len([x for x in items if x["type"] == typ]) < (14 if typ == "movie" else 8):
+                    items.append({"imdb": i, "type": typ, "why": "", "meta": found[i]})
+    return items[:20]
+
+
+def _foryou_refresh(force=False):
+    if not _foryou_lock.acquire(blocking=False):
+        return
+    try:
+        day = date.today().isoformat()
+        if force or _foryou["day"] != day:
+            _foryou["day"], _foryou["byl"] = _byl_rows()
+        week = date.today().strftime("%G-W%V")
+        if not _foryou["picks"] and PICKS_PATH.exists():
+            try:
+                j = json.loads(PICKS_PATH.read_text())
+                _foryou["week"], _foryou["picks"] = j.get("week", ""), j.get("items", [])
+            except Exception:
+                pass
+        if force or _foryou["week"] != week or not _foryou["picks"]:
+            items = _picks_build()
+            if items:
+                _foryou["week"], _foryou["picks"] = week, items
+                PICKS_PATH.write_text(json.dumps({"week": week, "items": items}))
+        _foryou["error"] = ""
+    except Exception as e:
+        _foryou["error"] = str(e)
+        print(f"[ember-feed] for-you rows: {e}", flush=True)
+    finally:
+        _foryou_lock.release()
+
+
+def _foryou_loop():
+    time.sleep(90)
+    while True:
+        _foryou_refresh()
+        time.sleep(3600)
+
+
+def picks_metas():
+    seen = set(watched_status().get("items", {}).keys())
+    out = []
+    for x in _foryou["picks"]:
+        if x["imdb"] in seen:
+            continue
+        m = dict(x.get("meta") or {"id": x["imdb"], "type": x["type"]})
+        if x.get("why"):
+            m["why"] = x["why"]
+        out.append(m)
+    return out
+
+
+def foryou_home():
+    """The Home rows: Picked For You first, then today's Because You Loved rows."""
+    rows = []
+    if len(picks_metas()) >= 6:
+        rows.append({"type": "movie", "id": "ember-col-picks", "name": "*Picked* For You", "style": "row"})
+    rows += [{"type": r["type"], "id": r["id"], "name": r["name"], "style": "row"} for r in _foryou["byl"]]
+    return rows
+
+
 def collection_metas(cid):
     if cid == "ember-col-oscars":
         return oscar_unwatched()
+    if cid == "ember-col-picks":
+        return picks_metas()
+    if cid.startswith("ember-col-byl-"):
+        return next((r["metas"] for r in _foryou["byl"] if r["id"] == cid), [])
     rot = rotation() or {}
     return next((r["metas"] for r in rot.get("rows", []) if r["id"] == cid), [])
 
@@ -5945,6 +6132,13 @@ class Handler(BaseHTTPRequestHandler):
                             **({"page": _oscar.get("section", "")} if "debug=1" in (urllib.parse.urlparse(self.path).query or "") else {})})
             elif path == "/oscars/ids":
                 self._json(oscar_by_id())
+            elif path == "/foryou":
+                # the tailored rows: today's Because You Loved rows and this week's picks (refresh=1 builds them again)
+                if "refresh=1" in (urllib.parse.urlparse(self.path).query or ""):
+                    threading.Thread(target=_foryou_refresh, args=(True,), daemon=True).start()
+                self._json({"day": _foryou["day"], "week": _foryou["week"], "error": _foryou["error"], "ai": bool(_anthropic_key()),
+                            "because": [f'{r["name"].replace("*", "")}: {len(r["metas"])}' for r in _foryou["byl"]],
+                            "picks": [f'{m.get("name", "")}' + (f' - {m["why"]}' if m.get("why") else "") for m in picks_metas()]})
             elif path == "/screensaver":
                 self._json(screensaver(self._base()))
             elif re.fullmatch(r"/addon/catalog/(movie|series)/ember-col-[^/]+\.json", path):
@@ -6054,6 +6248,7 @@ def main():
     threading.Thread(target=_tapo_motion, daemon=True).start()    # the Tapo: movement at the flap
     threading.Thread(target=_iptv_loop, daemon=True).start()      # Live TV: channels and guide, every 6 hours
     threading.Thread(target=_pp_warm, daemon=True).start()
+    threading.Thread(target=_foryou_loop, daemon=True).start()    # Because You Loved, Picked For You
     threading.Thread(target=_oscar_loop, daemon=True).start()     # Oscar nominations (Wikipedia + TMDB), every 6 hours        # provider pages (Netflix, Prime Video...), every 3 hours
     srv = ThreadingHTTPServer(("0.0.0.0", CFG["port"]), Handler)
     print(f"[ember-feed] listening on :{CFG['port']}", flush=True)

@@ -74,6 +74,7 @@ struct Meta: Identifiable, Hashable {
     let oscarKind: String?
     let oscarTop: String?
     let oscarSub: String?
+    let why: String?          // Picked For You: why it was picked
 
     init(_ j: JSON, type fallback: String = "movie") {
         id = j.str("id") ?? j.str("imdb_id") ?? ""
@@ -90,6 +91,7 @@ struct Meta: Identifiable, Hashable {
         oscarKind = j.str("oscarKind")
         oscarTop = j.str("oscarTop")
         oscarSub = j.str("oscarSub")
+        why = j.str("why")
         videos = j.arr("videos").compactMap(Video.init).filter { $0.season > 0 }
             .sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }
     }
@@ -107,7 +109,7 @@ struct Meta: Identifiable, Hashable {
         j["imdbRating"] = f.rating ?? rating
         j["genres"] = f.genres.isEmpty ? genres : f.genres
         j["runtime"] = f.runtime ?? runtime
-        j["oscarKind"] = oscarKind; j["oscarTop"] = oscarTop; j["oscarSub"] = oscarSub
+        j["oscarKind"] = oscarKind; j["oscarTop"] = oscarTop; j["oscarSub"] = oscarSub; j["why"] = why
         var m = Meta(j, type: type)
         m.videos = f.videos.isEmpty ? videos : f.videos
         return m

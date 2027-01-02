@@ -938,7 +938,10 @@ private struct SpotFace: View {
                         TitleArt(meta: m, height: 72, width: 330, nameSize: 34)
                         Text(store.progress[m.id]?.line ?? m.metaLine).font(.ember(18, .medium))
                             .foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-                        Text(m.description).font(.ember(17)).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
+                        if let why = m.why, !why.isEmpty {
+                            Text(why).font(.ember(18, .semibold)).foregroundStyle(Theme.accent).lineLimit(1)
+                        }
+                        Text(m.description).font(.ember(17)).foregroundStyle(.white.opacity(0.85)).lineLimit(m.why == nil ? 2 : 1)
                             .frame(maxWidth: 440, alignment: .leading)
                         OscarLine(id: m.id)
                         HStack(spacing: 8) {
