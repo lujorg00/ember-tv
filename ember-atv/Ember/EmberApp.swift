@@ -55,6 +55,8 @@ struct RootView: View {
                     .tabItem { Label("Films", systemImage: "film") }.tag(1)
                 BrowseView(type: "series")
                     .tabItem { Label("Series", systemImage: "play.rectangle.on.rectangle") }.tag(2)
+                LiveTVView()
+                    .tabItem { Label("Live TV", systemImage: "tv") }.tag(8)
                 YouTubeView()
                     .tabItem { Label("YouTube", systemImage: "play.rectangle.fill") }.tag(7)
                 SearchView()
@@ -113,6 +115,8 @@ struct RootView: View {
                 testProvider = k
                 return
             }
+            // the build's own check of Live TV: straight to its tab, with made-up channels
+            if args.contains("-uitest-live") { store.tab = 8; return }
             // the build's own player test (EmberUITests): straight into the player with the test video, no lucapi
             if ProcessInfo.processInfo.arguments.contains("-uitest-player"),
                let url = Bundle.main.url(forResource: "ember-test", withExtension: "mp4") {

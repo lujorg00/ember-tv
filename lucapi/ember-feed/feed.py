@@ -4607,6 +4607,12 @@ def _byl_rows():
     day = date.today().isoformat()
     seen = set(watched_status().get("items", {}).keys())
     loves = loved_list()
+    have = {x["imdb"] for x in loves}
+    lb = [x for x in _lb_loves() if x["imdb"] not in have]
+    # your loves and your Letterboxd 4.5-5 stars, taking turns, newest first
+    films = [x for x in loves if x["type"] == "movie"]
+    mixed = [x for pair in zip(films, lb) for x in pair] + films[len(lb):] + lb[len(films):]
+    loves = mixed + [x for x in loves if x["type"] == "series"]
     loved = {x["imdb"] for x in loves}
     pool = {t: [x for x in loves if x["type"] == t][:12] for t in ("movie", "series")}
     n = date.today().toordinal()
@@ -4658,6 +4664,66 @@ def _trakt_titles(path, key):
     return out
 
 
+def _letterboxd_user():
+    u = CFG.get("letterboxd_user", "")
+    if not u:   # the addon's own setting
+        try:
+            env = (Path(CFG.get("trakt", {}).get("addon_dir", str(Path.home() / "lucaddon"))) / ".env").read_text()
+            m = re.search(r"^LETTERBOXD_USER=['\"]?([A-Za-z0-9_]+)", env, re.M)
+            u = m.group(1) if m else ""
+        except Exception:
+            u = ""
+    return u
+
+
+def letterboxd_diary():
+    """Your public Letterboxd diary (its RSS: the latest ~50 entries): film, year, your stars and your review."""
+    user = _letterboxd_user()
+    if not user:
+        return []
+
+    def get():
+        import xml.etree.ElementTree as ET
+        import html as _html
+        req = urllib.request.Request(f"https://letterboxd.com/{user}/rss/", headers={"User-Agent": "ember-feed/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            root = ET.fromstring(r.read())
+        ns = {"lb": "https://letterboxd.com", "tmdb": "https://themoviedb.org"}
+        out = []
+        for it in root.iter("item"):
+            title = it.findtext("lb:filmTitle", "", ns)
+            if not title:
+                continue   # lists, not films
+            desc = it.findtext("description", "") or ""
+            text = _html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"<p><img[^>]*></p>", "", desc)))
+            text = " ".join(text.split())
+            text = "" if re.fullmatch(r"Watched on .*", text) else text
+            rating = it.findtext("lb:memberRating", "", ns)
+            out.append({"title": title, "year": it.findtext("lb:filmYear", "", ns), "stars": float(rating) if rating else None,
+                        "liked": it.findtext("lb:memberLike", "", ns) == "Yes", "review": text[:400],
+                        "tmdb": it.findtext("tmdb:movieId", "", ns)})
+        return out
+    try:
+        return cached(f"letterboxd:{user}", 3 * 3600, get)
+    except Exception as e:
+        print(f"[ember-feed] Letterboxd feed failed: {e}", flush=True)
+        return []
+
+
+def _lb_loves():
+    """Films you gave 4.5 or 5 stars (or a heart) on Letterboxd, as loves for the Because You Loved rows."""
+    out = []
+    for d in letterboxd_diary():
+        if d["tmdb"] and ((d["stars"] or 0) >= 4.5 or (d["liked"] and (d["stars"] or 4) >= 4)):
+            try:
+                i = _imdb_for("movie", int(d["tmdb"]))
+            except Exception:
+                i = ""
+            if i and i.startswith("tt"):
+                out.append({"imdb": i, "type": "movie"})
+    return out
+
+
 def _picks_build():
     seen = set(watched_status().get("items", {}).keys())
     loves = loved_list()
@@ -4667,7 +4733,8 @@ def _picks_build():
         love_names = [f"{n} ({y})" for n, y in (_name_year(x["imdb"], x["type"]) for x in loves[:40]) if n]
         watched = _trakt_titles("/sync/history/movies?limit=40", "movie") + _trakt_titles("/sync/history/shows?limit=40", "show")
         low = _trakt_titles("/sync/ratings/movies/1,2,3,4,5", "movie") + _trakt_titles("/sync/ratings/shows/1,2,3,4,5", "show")
-        sys_ = ("You pick films and TV series for one person to watch this week, from what they love and what they've watched. "
+        sys_ = ("You pick films and TV series for one person to watch this week, from what they love, what they've watched "
+                "and their own Letterboxd reviews. "
                 "Reply with JSON only: {\"items\": [{\"title\": \"...\", \"year\": 2011, \"type\": \"movie|series\", "
                 "\"why\": \"...\"}]}. Give 24 real titles, about two thirds films. Nothing they've watched or love already. "
                 "Mix well-known with less obvious picks, and vary the genres. 'why' is under 12 words, names one or two of "
@@ -4675,6 +4742,14 @@ def _picks_build():
                 "set in the Yorkshire moors'.")
         user = ("Loves (newest first): " + "; ".join(love_names) + "\n\nRecently watched: " + "; ".join(dict.fromkeys(watched))
                 + ("\n\nRated low (avoid things like these): " + "; ".join(low[:40]) if low else ""))
+        diary = letterboxd_diary()
+        if diary:   # their own words count most: what they said about what they watched
+            lines = []
+            for d in diary[:50]:
+                st = f"{d['stars']:g}/5" if d["stars"] is not None else "no rating"
+                lines.append(f"- {d['title']} ({d['year']}): {st}{', liked' if d['liked'] else ''}" + (f'. Review: "{d["review"]}"' if d["review"] else ""))
+            user += ("\n\nTheir recent Letterboxd diary, with their star ratings and reviews. Weigh this most: it's where they "
+                     "say what they actually thought. Learn what they praise and what they complain about:\n" + "\n".join(lines))
         j = _claude_json(sys_, user)
 
         def find(it):
@@ -6136,7 +6211,7 @@ class Handler(BaseHTTPRequestHandler):
                 # the tailored rows: today's Because You Loved rows and this week's picks (refresh=1 builds them again)
                 if "refresh=1" in (urllib.parse.urlparse(self.path).query or ""):
                     threading.Thread(target=_foryou_refresh, args=(True,), daemon=True).start()
-                self._json({"day": _foryou["day"], "week": _foryou["week"], "error": _foryou["error"], "ai": bool(_anthropic_key()),
+                self._json({"day": _foryou["day"], "week": _foryou["week"], "error": _foryou["error"], "ai": bool(_anthropic_key()), "letterboxd": f"{_letterboxd_user() or 'not set'}: {len(letterboxd_diary())} entries",
                             "because": [f'{r["name"].replace("*", "")}: {len(r["metas"])}' for r in _foryou["byl"]],
                             "picks": [f'{m.get("name", "")}' + (f' - {m["why"]}' if m.get("why") else "") for m in picks_metas()]})
             elif path == "/screensaver":
