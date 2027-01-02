@@ -300,14 +300,17 @@ struct LiveTVView: View {
     private var gridW: CGFloat { 1920 - side * 2 - logoW - 12 }
     private var pps: CGFloat { gridW / CGFloat(LiveModel.win) }
     private let previewRect = CGRect(x: 80, y: 130, width: 608, height: 342)
+    private var previewScale: CGFloat { previewRect.width / 1920 }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Theme.bg
             // always there (mpv draws into the one view it was set up with), hidden until a channel's tuned
+            // always full size (mpv keeps the size it started with), shrunk into the corner when in the guide
             LiveVideo(core: m.core)
-                .frame(width: full ? 1920 : previewRect.width, height: full ? 1080 : previewRect.height)
-                .clipShape(RoundedRectangle(cornerRadius: full ? 0 : 14))
+                .frame(width: 1920, height: 1080)
+                .clipShape(RoundedRectangle(cornerRadius: full ? 0 : 14 / previewScale))
+                .scaleEffect(full ? 1 : previewScale, anchor: .topLeading)
                 .offset(x: full ? 0 : previewRect.minX, y: full ? 0 : previewRect.minY)
                 .opacity(m.tuned == nil ? 0 : 1)
                 .animation(.easeInOut(duration: 0.35), value: full)
@@ -467,9 +470,8 @@ struct LiveTVView: View {
             }
             .padding(.horizontal, side)
             .padding(.vertical, 12)
-            .overlay(alignment: .topLeading) { nowLine }
         }
-        .scrollClipDisabled()
+        .overlay(alignment: .topLeading) { nowLine }
         .onChange(of: focus) { _, k in focusMoved(k) }
     }
 
